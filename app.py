@@ -43,47 +43,21 @@ STRETCH: dict[str, Any] = _stretch_kwargs()
 OTIF_TARGET_PCT = 85.0
 HOLDING_COST_PER_UNIT_USD = 2.5
 
-THEMES: dict[str, dict[str, str]] = {
-    "light": {
-        "bg": "#f8fafc",
-        "surface": "#ffffff",
-        "sidebar_bg": "#ffffff",
-        "input_bg": "#f1f5f9",
-        "border": "#e2e8f0",
-        "text": "#0f172a",
-        "muted": "#475569",
-        "grid": "rgba(15, 23, 42, 0.07)",
-        "shadow": "0 1px 3px rgba(15, 23, 42, 0.06)",
-        "plotly_template": "plotly_white",
-        "map_style": "carto-positron",
-        "hover_bg": "#ffffff",
-        "corridor": "rgba(225, 29, 72, 0.60)",
-        "cyan": "#0284c7",
-        "emerald": "#059669",
-        "amber": "#d97706",
-        "rose": "#e11d48",
-        "violet": "#4f46e5",
-    },
-    "dark": {
-        "bg": "#0b1120",
-        "surface": "#111827",
-        "sidebar_bg": "#0f172a",
-        "input_bg": "#1e293b",
-        "border": "rgba(148, 163, 184, 0.18)",
-        "text": "#f1f5f9",
-        "muted": "#94a3b8",
-        "grid": "rgba(148, 163, 184, 0.10)",
-        "shadow": "0 4px 14px rgba(0, 0, 0, 0.28)",
-        "plotly_template": "plotly_dark",
-        "map_style": "carto-darkmatter",
-        "hover_bg": "#0f172a",
-        "corridor": "rgba(244, 63, 94, 0.62)",
-        "cyan": "#38bdf8",
-        "emerald": "#10b981",
-        "amber": "#f59e0b",
-        "rose": "#f43f5e",
-        "violet": "#818cf8",
-    },
+# Theme-neutral, colorblind-safe accents that stay crisp on both Light and Dark Streamlit themes.
+ACCENT = {
+    "sky": "#0284c7",
+    "emerald": "#10b981",
+    "amber": "#f59e0b",
+    "rose": "#e11d48",
+    "indigo": "#6366f1",
+    "slate": "#64748b",
+    "corridor": "rgba(225, 29, 72, 0.58)",
+    "band": "rgba(2, 132, 199, 0.14)",
+}
+
+CHART_CONFIG: dict[str, Any] = {
+    "displayModeBar": False,
+    "responsive": True,
 }
 
 FEATURE_LABELS: dict[str, str] = {
@@ -210,203 +184,172 @@ def _assign_accurate_hub_coords(wh: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _inject_theme_css(t: dict[str, str]) -> None:
-    """Inject consistent, high-contrast CSS for both Light and Dark themes."""
-    st.markdown(
-        f"""
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap');
+def _is_native_dark_theme() -> bool:
+    """Read Streamlit's active native theme without overriding it."""
+    ctx = getattr(st, "context", None)
+    theme_info = getattr(ctx, "theme", None)
+    return str(getattr(theme_info, "type", "light")).lower() == "dark"
 
-            html, body, [class*="css"] {{
-                font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-            }}
-            .stApp {{
-                background-color: {t['bg']};
-                color: {t['text']};
-            }}
-            header[data-testid="stHeader"] {{
-                background-color: {t['bg']} !important;
-                border-bottom: 1px solid {t['border']};
-            }}
-            section[data-testid="stSidebar"] {{
-                background-color: {t['sidebar_bg']} !important;
-                border-right: 1px solid {t['border']};
-            }}
-            section[data-testid="stSidebar"] h1,
-            section[data-testid="stSidebar"] h2,
-            section[data-testid="stSidebar"] h3,
-            section[data-testid="stSidebar"] p,
-            section[data-testid="stSidebar"] label,
-            section[data-testid="stSidebar"] span,
-            section[data-testid="stSidebar"] .stCaption {{
-                color: {t['text']} !important;
-            }}
-            .stMarkdown, .stMarkdown p, .stCaption, label, h1, h2, h3, h4 {{
-                color: {t['text']};
-            }}
-            .block-container {{
-                padding-top: 2.6rem;
+
+def _inject_layout_css() -> None:
+    """Inject theme-neutral layout CSS with responsive auto-fit grids for page zoom."""
+    st.markdown(
+        """
+        <style>
+            .block-container {
+                padding-top: 2.2rem;
                 padding-bottom: 2.5rem;
-                max-width: 1460px;
-            }}
-            div[data-testid="stVerticalBlockBorderWrapper"] {{
-                background-color: {t['surface']};
-                border: 1px solid {t['border']} !important;
-                border-radius: 14px !important;
-                box-shadow: {t['shadow']};
-                padding: 4px 6px;
-            }}
-            div[data-baseweb="select"] > div {{
-                background-color: {t['input_bg']} !important;
-                color: {t['text']} !important;
-                border: 1px solid {t['border']} !important;
-                border-radius: 8px !important;
-            }}
-            div[data-baseweb="select"] span,
-            div[data-baseweb="popover"] ul,
-            div[data-baseweb="popover"] li {{
-                background-color: {t['surface']} !important;
-                color: {t['text']} !important;
-            }}
-            div[data-baseweb="popover"] li:hover {{
-                background-color: {t['input_bg']} !important;
-            }}
-            div[data-testid="stChatInput"] textarea {{
-                background-color: {t['input_bg']} !important;
-                color: {t['text']} !important;
-            }}
-            button[kind="secondary"], div[data-testid="stDownloadButton"] > button {{
-                background-color: {t['surface']} !important;
-                color: {t['text']} !important;
-                border: 1px solid {t['border']} !important;
-                border-radius: 8px !important;
-                font-weight: 500 !important;
-            }}
-            button[kind="secondary"]:hover, div[data-testid="stDownloadButton"] > button:hover {{
-                border-color: {t['cyan']} !important;
-                color: {t['cyan']} !important;
-            }}
-            button[kind="primary"] {{
-                background-color: {t['cyan']} !important;
-                color: #ffffff !important;
-                border: none !important;
-                border-radius: 8px !important;
-                font-weight: 600 !important;
-            }}
-            div[data-testid="stTabs"] button {{
-                color: {t['muted']} !important;
-                font-weight: 600 !important;
-                font-size: 13.5px !important;
-                padding: 8px 14px !important;
-            }}
-            div[data-testid="stTabs"] button[aria-selected="true"] {{
-                color: {t['cyan']} !important;
-                border-bottom-color: {t['cyan']} !important;
-            }}
-            div[data-testid="stMetric"] {{
-                background-color: {t['surface']};
-                border: 1px solid {t['border']};
-                border-radius: 12px;
-                padding: 12px 16px;
-                box-shadow: {t['shadow']};
-            }}
-            div[data-testid="stMetricLabel"] p {{
-                color: {t['muted']} !important;
-                font-size: 12px !important;
-                font-weight: 600 !important;
-            }}
-            div[data-testid="stMetricValue"] {{
-                color: {t['text']} !important;
-                font-family: 'JetBrains Mono', monospace !important;
-                font-size: 22px !important;
-            }}
-            .ls-banner {{
-                background: {t['surface']};
-                border: 1px solid {t['border']};
+                max-width: 1560px;
+            }
+            /* Subtle adaptive banner using Streamlit's own CSS variables */
+            .ls-banner {
+                background: var(--secondary-background-color);
+                border: 1px solid rgba(128, 128, 128, 0.22);
                 border-radius: 14px;
-                padding: 16px 22px;
-                margin-bottom: 16px;
-                box-shadow: {t['shadow']};
-            }}
-            .ls-live-pill {{
+                padding: 1rem 1.35rem;
+                margin-bottom: 1rem;
+            }
+            .ls-banner-title {
+                margin: 0.35rem 0 0.15rem 0;
+                font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+                font-weight: 700;
+                line-height: 1.2;
+                color: var(--text-color);
+            }
+            .ls-banner-sub {
+                font-size: 0.85rem;
+                opacity: 0.80;
+                color: var(--text-color);
+            }
+            .ls-live-pill {
                 display: inline-flex;
                 align-items: center;
                 gap: 6px;
-                padding: 3px 10px;
+                padding: 2px 10px;
                 border-radius: 999px;
-                font-size: 11px;
-                font-weight: 600;
-                letter-spacing: 0.04em;
-                color: {t['emerald']};
-                background: {t['emerald']}18;
-                border: 1px solid {t['emerald']}44;
-            }}
-            .ls-live-dot {{
+                font-size: 0.68rem;
+                font-weight: 700;
+                letter-spacing: 0.05em;
+                color: #10b981;
+                background: rgba(16, 185, 129, 0.13);
+                border: 1px solid rgba(16, 185, 129, 0.35);
+            }
+            .ls-live-dot {
                 width: 7px;
                 height: 7px;
                 border-radius: 50%;
-                background: {t['emerald']};
-            }}
-            .ls-kpi {{
-                background: {t['surface']};
-                border: 1px solid {t['border']};
+                background: #10b981;
+            }
+            /* Dynamic auto-fit KPI grid: smoothly reflows 5 -> 3 -> 2 -> 1 cols on zoom */
+            .ls-kpi-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+                gap: 0.75rem;
+                margin-bottom: 0.85rem;
+            }
+            .ls-kpi {
+                background: var(--secondary-background-color);
+                border: 1px solid rgba(128, 128, 128, 0.22);
                 border-radius: 12px;
-                padding: 14px 16px;
-                height: 100%;
-                box-shadow: {t['shadow']};
-            }}
-            .ls-kpi-label {{
-                font-size: 11px;
-                font-weight: 600;
-                text-transform: uppercase;
-                letter-spacing: 0.05em;
-                color: {t['muted']};
-                margin-bottom: 6px;
+                padding: 0.85rem 1rem;
+                min-width: 0;
                 display: flex;
+                flex-direction: column;
+                justify-content: space-between;
+            }
+            .ls-kpi-top {
+                display: flex;
+                flex-wrap: wrap;
                 justify-content: space-between;
                 align-items: center;
-                gap: 6px;
-            }}
-            .ls-kpi-val {{
-                font-family: 'JetBrains Mono', monospace;
-                font-size: 23px;
-                font-weight: 600;
-                color: {t['text']};
+                gap: 0.35rem;
+                margin-bottom: 0.45rem;
+            }
+            .ls-kpi-label {
+                font-size: 0.70rem;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.04em;
+                opacity: 0.75;
+                color: var(--text-color);
+            }
+            .ls-kpi-val {
+                font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+                font-weight: 700;
                 line-height: 1.15;
-            }}
-            .ls-kpi-sub {{
-                font-size: 11.5px;
-                color: {t['muted']};
-                margin-top: 6px;
-            }}
-            .ls-badge {{
-                font-family: 'JetBrains Mono', monospace;
-                font-size: 10px;
-                font-weight: 600;
+                font-variant-numeric: tabular-nums;
+                color: var(--text-color);
+            }
+            .ls-kpi-sub {
+                font-size: 0.74rem;
+                opacity: 0.72;
+                margin-top: 0.35rem;
+                color: var(--text-color);
+            }
+            .ls-badge {
+                font-size: 0.64rem;
+                font-weight: 700;
                 padding: 2px 7px;
                 border-radius: 999px;
                 white-space: nowrap;
-            }}
-            .ls-section-title {{
-                font-size: 15px;
+            }
+            .ls-section-title {
+                font-size: 0.98rem;
                 font-weight: 700;
-                color: {t['text']};
-                margin: 6px 0 8px 0;
-            }}
-            .ls-brief-card {{
-                background: {t['surface']};
-                border: 1px solid {t['border']};
+                color: var(--text-color);
+                margin: 0.35rem 0 0.5rem 0;
+            }
+            .ls-brief-card {
+                background: var(--secondary-background-color);
+                border: 1px solid rgba(128, 128, 128, 0.22);
                 border-radius: 12px;
-                padding: 14px 16px;
-                margin-bottom: 10px;
-                box-shadow: {t['shadow']};
-                color: {t['text']};
-            }}
-            .ls-brief-card li {{
-                margin-bottom: 4px;
-                font-size: 13px;
-                color: {t['text']};
-            }}
+                padding: 0.85rem 1rem;
+                margin-bottom: 0.65rem;
+                color: var(--text-color);
+            }
+            .ls-brief-card ul {
+                margin: 0.4rem 0 0 0;
+                padding-left: 1.15rem;
+            }
+            .ls-brief-card li {
+                margin-bottom: 0.25rem;
+                font-size: 0.84rem;
+            }
+            /* Native Streamlit metrics grow evenly inside containers */
+            div[data-testid="stMetric"] {
+                background: var(--secondary-background-color);
+                border: 1px solid rgba(128, 128, 128, 0.20);
+                border-radius: 10px;
+                padding: 0.7rem 0.95rem;
+            }
+            /* Dynamic column reflow when browser zooms in or viewport narrows */
+            @media (max-width: 1120px) {
+                div[data-testid="stHorizontalBlock"] {
+                    flex-wrap: wrap !important;
+                    gap: 0.75rem !important;
+                }
+                div[data-testid="stHorizontalBlock"] > div[data-testid="column"],
+                div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+                    flex: 1 1 360px !important;
+                    min-width: 280px !important;
+                }
+            }
+            @media (max-width: 720px) {
+                .block-container {
+                    padding-top: 1.5rem;
+                    padding-left: 1rem;
+                    padding-right: 1rem;
+                }
+                .ls-kpi-grid {
+                    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+                }
+            }
+            div[data-testid="stTabs"] button {
+                font-weight: 600;
+            }
+            div[data-testid="stVerticalBlockBorderWrapper"] {
+                border-radius: 12px;
+            }
         </style>
         """,
         unsafe_allow_html=True,
@@ -456,36 +399,24 @@ def _format_brief_markdown(brief: ExecutiveBrief, region: str) -> str:
 
 def _plotly_layout(
     title: str,
-    t: dict[str, str],
-    height: int = 370,
+    height: int = 360,
     *,
     show_legend: bool = True,
+    legend_bottom: bool = False,
 ) -> dict[str, Any]:
-    """Return clean, non-overlapping Plotly layout with top-aligned horizontal legend."""
-    return {
-        "template": t["plotly_template"],
-        "paper_bgcolor": "rgba(0,0,0,0)",
-        "plot_bgcolor": "rgba(0,0,0,0)",
-        "font": {"family": "Inter, sans-serif", "color": t["text"], "size": 12},
-        "title": {
-            "text": title,
-            "font": {"size": 14, "color": t["text"]},
-            "x": 0.01,
-            "y": 0.96,
-            "xanchor": "left",
-        },
-        "height": height,
-        "margin": {"l": 52, "r": 22, "t": 74 if show_legend else 50, "b": 44},
-        "hovermode": "closest",
-        "hoverlabel": {
-            "bgcolor": t["hover_bg"],
-            "bordercolor": t["cyan"],
-            "font": {"family": "Inter, sans-serif", "size": 12, "color": t["text"]},
-        },
-        "xaxis": {"gridcolor": t["grid"], "zerolinecolor": t["grid"], "showline": False},
-        "yaxis": {"gridcolor": t["grid"], "zerolinecolor": t["grid"], "showline": False},
-        "showlegend": show_legend,
-        "legend": {
+    """Clean, transparent Plotly layout that inherits Streamlit's active theme."""
+    legend_cfg: dict[str, Any] = (
+        {
+            "orientation": "h",
+            "yanchor": "top",
+            "y": -0.20,
+            "xanchor": "center",
+            "x": 0.5,
+            "bgcolor": "rgba(0,0,0,0)",
+            "font": {"size": 11},
+        }
+        if legend_bottom
+        else {
             "orientation": "h",
             "yanchor": "bottom",
             "y": 1.02,
@@ -493,26 +424,63 @@ def _plotly_layout(
             "x": 0.0,
             "bgcolor": "rgba(0,0,0,0)",
             "font": {"size": 11},
+        }
+    )
+    return {
+        "autosize": True,
+        "paper_bgcolor": "rgba(0,0,0,0)",
+        "plot_bgcolor": "rgba(0,0,0,0)",
+        "title": {
+            "text": title,
+            "font": {"size": 14},
+            "x": 0.0,
+            "y": 0.96,
+            "xanchor": "left",
         },
+        "height": height,
+        "margin": {
+            "l": 16,
+            "r": 20,
+            "t": 68 if (show_legend and not legend_bottom) else 48,
+            "b": 56 if legend_bottom else 36,
+        },
+        "hovermode": "closest",
+        "xaxis": {
+            "automargin": True,
+            "showgrid": False,
+            "zeroline": False,
+        },
+        "yaxis": {
+            "automargin": True,
+            "gridcolor": "rgba(128, 128, 128, 0.16)",
+            "griddash": "dot",
+            "zeroline": False,
+        },
+        "showlegend": show_legend,
+        "legend": legend_cfg,
     }
 
 
-def _render_kpi_card(label: str, value: str, subtitle: str, accent: str, badge: str) -> None:
-    st.markdown(
-        f"""
-        <div class="ls-kpi" style="border-top: 3px solid {accent};">
-            <div class="ls-kpi-label">
-                <span>{label}</span>
-                <span class="ls-badge" style="color:{accent}; background:{accent}18; border:1px solid {accent}44;">
-                    {badge}
-                </span>
+def _render_kpi_grid(cards: list[tuple[str, str, str, str, str]]) -> None:
+    """Render a responsive auto-fit CSS Grid of KPI cards."""
+    parts = ['<div class="ls-kpi-grid">']
+    for label, value, subtitle, accent, badge in cards:
+        parts.append(
+            f"""
+            <div class="ls-kpi" style="border-top: 3px solid {accent};">
+                <div class="ls-kpi-top">
+                    <span class="ls-kpi-label">{html.escape(label)}</span>
+                    <span class="ls-badge" style="color:{accent}; background:{accent}22; border:1px solid {accent}55;">
+                        {html.escape(badge)}
+                    </span>
+                </div>
+                <div class="ls-kpi-val">{html.escape(value)}</div>
+                <div class="ls-kpi-sub">{html.escape(subtitle)}</div>
             </div>
-            <div class="ls-kpi-val">{value}</div>
-            <div class="ls-kpi-sub">{subtitle}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+            """
+        )
+    parts.append("</div>")
+    st.markdown("".join(parts), unsafe_allow_html=True)
 
 
 def _filter_daily(daily: pd.DataFrame, region: str, horizon_days: int) -> pd.DataFrame:
@@ -528,9 +496,8 @@ def _build_network_map(
     routes: pd.DataFrame,
     region: str,
     show_corridors: bool,
-    t: dict[str, str],
 ) -> go.Figure:
-    """Render a crisp, geographically accurate MapLibre GL warehouse & corridor map."""
+    """Render a clean, geographically accurate MapLibre GL warehouse & corridor map."""
     fig = go.Figure()
     wh = _assign_accurate_hub_coords(wh) if not wh.empty else wh
 
@@ -551,7 +518,7 @@ def _build_network_map(
                     lat=lats,
                     lon=lons,
                     mode="lines",
-                    line={"width": 2.0, "color": t["corridor"]},
+                    line={"width": 2.2, "color": ACCENT["corridor"]},
                     name="High-Cost Corridors",
                     hoverinfo="skip",
                 )
@@ -563,8 +530,8 @@ def _build_network_map(
         at_risk = wh[wh["stockout_risk"] == 1]
 
         for label, sub, color, base_size in (
-            ("Healthy Hub", healthy, t["emerald"], 9.0),
-            ("Restock Needed", at_risk, t["rose"], 13.0),
+            ("Healthy Hub", healthy, ACCENT["emerald"], 9.0),
+            ("Restock Needed", at_risk, ACCENT["rose"], 13.0),
         ):
             if sub.empty:
                 continue
@@ -599,24 +566,24 @@ def _build_network_map(
     else:
         center_lat, center_lon = 22.0, 79.5
 
+    map_style = "carto-darkmatter" if _is_native_dark_theme() else "carto-positron"
     zoom_level = 3.8 if region == "ALL" else 5.1
     fig.update_layout(
-        template=t["plotly_template"],
+        autosize=True,
         paper_bgcolor="rgba(0,0,0,0)",
-        font={"family": "Inter, sans-serif", "color": t["text"], "size": 12},
         title={
             "text": "Warehouse Network Coverage & High-Cost Corridors",
-            "font": {"size": 14, "color": t["text"]},
-            "x": 0.01,
+            "font": {"size": 14},
+            "x": 0.0,
             "y": 0.97,
         },
         map={
-            "style": t["map_style"],
+            "style": map_style,
             "center": {"lat": center_lat, "lon": center_lon},
             "zoom": zoom_level,
         },
-        height=430,
-        margin={"l": 8, "r": 8, "t": 68, "b": 8},
+        height=420,
+        margin={"l": 4, "r": 4, "t": 62, "b": 4},
         legend={
             "orientation": "h",
             "yanchor": "bottom",
@@ -630,7 +597,7 @@ def _build_network_map(
     return fig
 
 
-def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int, t: dict[str, str]) -> None:
+def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int) -> None:
     daily = _filter_daily(store.bundle.daily_kpis, region, horizon_days)
     routes = store.bundle.route_kpis if region == "ALL" else store.bundle.route_kpis[store.bundle.route_kpis["region"] == region]
     wh = store.bundle.warehouse_inventory if region == "ALL" else store.bundle.warehouse_inventory[store.bundle.warehouse_inventory["region"] == region]
@@ -655,7 +622,7 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                 x=daily_agg["event_date"],
                 y=daily_agg["rolling_7d_delay"],
                 name="7-Day Avg Delay",
-                line={"color": t["cyan"], "width": 2.4, "shape": "spline"},
+                line={"color": ACCENT["sky"], "width": 2.4, "shape": "spline"},
                 hovertemplate="7-Day Avg Delay: %{y:.2f} min<extra></extra>",
             ),
             secondary_y=False,
@@ -665,7 +632,7 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                 x=daily_agg["event_date"],
                 y=daily_agg["rolling_30d_delay"],
                 name="30-Day Baseline",
-                line={"color": t["amber"], "width": 2.0, "dash": "dash", "shape": "spline"},
+                line={"color": ACCENT["amber"], "width": 2.0, "dash": "dash", "shape": "spline"},
                 hovertemplate="30-Day Baseline: %{y:.2f} min<extra></extra>",
             ),
             secondary_y=False,
@@ -675,12 +642,12 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                 x=daily_agg["event_date"],
                 y=daily_agg["otif_smooth"],
                 name="7-Day OTIF %",
-                line={"color": t["emerald"], "width": 2.2, "shape": "spline"},
+                line={"color": ACCENT["emerald"], "width": 2.2, "shape": "spline"},
                 hovertemplate="OTIF (7d Avg): %{y:.2f}%<extra></extra>",
             ),
             secondary_y=True,
         )
-        layout_t = _plotly_layout("Delivery Delay Trend vs. On-Time In-Full (OTIF %)", t, height=380)
+        layout_t = _plotly_layout("Delivery Delay Trend vs. On-Time In-Full (OTIF %)", height=365)
         layout_t["hovermode"] = "x unified"
         fig_trend.update_layout(**layout_t)
         d_min = float(daily_agg["rolling_7d_delay"].min()) if not daily_agg.empty else 14.0
@@ -688,11 +655,13 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
         fig_trend.update_yaxes(
             title_text="Avg Delay (min)",
             secondary_y=False,
-            gridcolor=t["grid"],
+            automargin=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
             range=[max(0.0, d_min - 0.6), d_max + 0.6],
         )
-        fig_trend.update_yaxes(title_text="OTIF (%)", secondary_y=True, showgrid=False)
-        st.plotly_chart(fig_trend, **STRETCH, config={"displayModeBar": False})
+        fig_trend.update_yaxes(title_text="OTIF (%)", secondary_y=True, automargin=True, showgrid=False)
+        st.plotly_chart(fig_trend, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with col_right, st.container(border=True):
         top_routes = routes.sort_values("detention_cost_usd", ascending=False).head(10).iloc[::-1]
@@ -702,9 +671,10 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                 x=top_routes["detention_cost_usd"],
                 y=top_routes["route_id"],
                 orientation="h",
-                marker={"color": t["rose"], "opacity": 0.88},
+                marker={"color": ACCENT["rose"], "opacity": 0.88, "line": {"width": 0}},
                 text=[f"${v / 1e3:,.1f}K" for v in top_routes["detention_cost_usd"]],
                 textposition="outside",
+                cliponaxis=False,
                 customdata=np.column_stack(
                     [top_routes["region"], top_routes["avg_delay_min"], top_routes["p90_delay_min"], top_routes["otif_pct"]]
                 ),
@@ -716,22 +686,34 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                 ),
             )
         )
-        layout_r = _plotly_layout("Top 10 Highest Detention Cost Routes", t, height=380, show_legend=False)
-        layout_r["margin"] = {"l": 74, "r": 58, "t": 52, "b": 44}
+        layout_r = _plotly_layout("Top 10 Highest Detention Cost Routes", height=365, show_legend=False)
+        layout_r["margin"]["r"] = 48
         fig_routes.update_layout(**layout_r)
-        fig_routes.update_xaxes(title_text="Detention Cost (USD)", range=[0, max_cost * 1.24])
-        st.plotly_chart(fig_routes, **STRETCH, config={"displayModeBar": False})
+        fig_routes.update_xaxes(
+            title_text="Detention Cost (USD)",
+            range=[0, max_cost * 1.24],
+            showgrid=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+        )
+        fig_routes.update_yaxes(showgrid=False)
+        st.plotly_chart(fig_routes, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     map_col, burn_col = st.columns([7, 5], gap="medium")
 
     with map_col, st.container(border=True):
         show_corridors = st.toggle("Overlay Top 5 High-Cost Shipping Corridors", value=False)
-        fig_map = _build_network_map(wh, routes, region=region, show_corridors=show_corridors, t=t)
-        st.plotly_chart(fig_map, **STRETCH, config={"scrollZoom": True, "displayModeBar": False})
+        fig_map = _build_network_map(wh, routes, region=region, show_corridors=show_corridors)
+        st.plotly_chart(
+            fig_map,
+            **STRETCH,
+            theme="streamlit",
+            config={"scrollZoom": True, "displayModeBar": False, "responsive": True},
+        )
 
     with burn_col, st.container(border=True):
         fig_det = go.Figure()
-        palette = [t["cyan"], t["violet"], t["amber"], t["rose"], t["emerald"]]
+        palette = [ACCENT["sky"], ACCENT["indigo"], ACCENT["amber"], ACCENT["rose"], ACCENT["emerald"]]
         for idx, (reg_name, grp) in enumerate(daily.sort_values("event_date").groupby("region")):
             fig_det.add_trace(
                 go.Scatter(
@@ -739,16 +721,16 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
                     y=grp["cum_detention_usd"] / 1e6,
                     name=str(reg_name),
                     mode="lines",
-                    line={"width": 2.2, "color": palette[idx % len(palette)], "shape": "spline"},
+                    line={"width": 2.0, "color": palette[idx % len(palette)], "shape": "spline"},
                     stackgroup="one" if region == "ALL" else None,
                     hovertemplate=f"{reg_name}: $%{{y:.2f}}M<extra></extra>",
                 )
             )
-        layout_d = _plotly_layout("Cumulative Detention Cost Burn ($M)", t, height=468)
+        layout_d = _plotly_layout("Cumulative Detention Cost Burn ($M)", height=458)
         layout_d["hovermode"] = "x unified"
         fig_det.update_layout(**layout_d)
         fig_det.update_yaxes(title_text="Cumulative Detention ($M)")
-        st.plotly_chart(fig_det, **STRETCH, config={"displayModeBar": False})
+        st.plotly_chart(fig_det, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     if region == "ALL":
         reg_df = pd.DataFrame(store.get_regional_summary())
@@ -810,7 +792,7 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
     )
 
 
-def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) -> None:
+def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
     ml_metrics = store.bundle.model_metrics.get("ml_delay_risk", {})
     df = store.bundle.delay_risk_shap if region == "ALL" else store.bundle.delay_risk_shap[store.bundle.delay_risk_shap["region"] == region]
 
@@ -846,22 +828,31 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
                 orientation="h",
                 marker={
                     "color": [v for _, v in items],
-                    "colorscale": [[0.0, t["violet"]], [0.55, t["cyan"]], [1.0, t["rose"]]],
+                    "colorscale": [[0.0, ACCENT["indigo"]], [0.55, ACCENT["sky"]], [1.0, ACCENT["rose"]]],
+                    "line": {"width": 0},
                 },
-                text=[f"+{v:.1f} min" for _, v in items],
+                text=[f"+{v:.1f}m" for _, v in items],
                 textposition="outside",
+                cliponaxis=False,
                 hovertemplate="<b>%{y}</b><br>Avg Delay Impact: %{x:.2f} min<extra></extra>",
             )
         )
-        layout_drv = _plotly_layout("Primary Drivers of Delivery Delays", t, height=380, show_legend=False)
-        layout_drv["margin"] = {"l": 155, "r": 32, "t": 52, "b": 44}
+        layout_drv = _plotly_layout("Primary Drivers of Delivery Delays", height=370, show_legend=False)
+        layout_drv["margin"]["r"] = 48
         fig_drivers.update_layout(**layout_drv)
-        fig_drivers.update_xaxes(title_text="Average Delay Impact (min)", range=[0, max_imp * 1.24])
-        st.plotly_chart(fig_drivers, **STRETCH, config={"displayModeBar": False})
+        fig_drivers.update_xaxes(
+            title_text="Average Delay Impact (min)",
+            range=[0, max_imp * 1.24],
+            showgrid=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+        )
+        fig_drivers.update_yaxes(showgrid=False)
+        st.plotly_chart(fig_drivers, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with right, st.container(border=True):
         fig_quad = go.Figure()
-        for tier_name, color in (("Critical", t["rose"]), ("High", t["amber"]), ("Moderate", t["emerald"])):
+        for tier_name, color in (("Critical", ACCENT["rose"]), ("High", ACCENT["amber"]), ("Moderate", ACCENT["emerald"])):
             sub = filtered[filtered["risk_tier"] == tier_name]
             if sub.empty:
                 continue
@@ -872,7 +863,7 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
                     y=sub["anomaly_score"],
                     mode="markers",
                     name=f"{tier_name} ({len(sub)})",
-                    marker={"color": color, "size": 8, "opacity": 0.84, "line": {"width": 0.8, "color": t["surface"]}},
+                    marker={"color": color, "size": 8, "opacity": 0.80, "line": {"width": 0.5, "color": "rgba(255,255,255,0.45)"}},
                     customdata=np.column_stack(
                         [
                             sub["shipment_id"],
@@ -892,13 +883,18 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
                     ),
                 )
             )
-        fig_quad.add_vline(x=75.0, line_dash="dot", line_color=t["rose"], opacity=0.65)
+        fig_quad.add_vline(x=75.0, line_dash="dot", line_color=ACCENT["rose"], opacity=0.65)
         fig_quad.update_layout(
-            **_plotly_layout(f"Late Risk vs. Unusual Route Behavior ({len(filtered)} shipments)", t, height=380)
+            **_plotly_layout(f"Late Risk vs. Unusual Route Behavior ({len(filtered)} shipments)", height=370)
         )
-        fig_quad.update_xaxes(title_text="Predicted Late Delivery Probability (%)")
+        fig_quad.update_xaxes(
+            title_text="Predicted Late Delivery Probability (%)",
+            showgrid=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+        )
         fig_quad.update_yaxes(title_text="Route / GPS Anomaly Score")
-        st.plotly_chart(fig_quad, **STRETCH, config={"displayModeBar": False})
+        st.plotly_chart(fig_quad, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     b_left, b_right = st.columns([4, 8], gap="medium")
 
@@ -915,19 +911,27 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
                     x=w_grp["avg_pred_delay"].round(1),
                     y=w_grp["weather"],
                     orientation="h",
-                    marker_color=t["violet"],
+                    marker={"color": ACCENT["indigo"], "line": {"width": 0}},
                     text=[f"{v:.1f}m" for v in w_grp["avg_pred_delay"]],
                     textposition="outside",
+                    cliponaxis=False,
                 )
             )
         else:
             max_w = 10.0
             fig_w = go.Figure()
-        layout_w = _plotly_layout("Expected Delay by Weather Condition", t, height=330, show_legend=False)
-        layout_w["margin"] = {"l": 92, "r": 32, "t": 50, "b": 44}
+        layout_w = _plotly_layout("Expected Delay by Weather", height=320, show_legend=False)
+        layout_w["margin"]["r"] = 44
         fig_w.update_layout(**layout_w)
-        fig_w.update_xaxes(title_text="Predicted Delay (min)", range=[0, max_w * 1.24])
-        st.plotly_chart(fig_w, **STRETCH, config={"displayModeBar": False})
+        fig_w.update_xaxes(
+            title_text="Predicted Delay (min)",
+            range=[0, max_w * 1.24],
+            showgrid=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+        )
+        fig_w.update_yaxes(showgrid=False)
+        st.plotly_chart(fig_w, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with b_right, st.container(border=True):
         st.markdown("<div class='ls-section-title'>Priority Intervention Queue</div>", unsafe_allow_html=True)
@@ -950,7 +954,7 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
             q_df.head(80),
             **STRETCH,
             hide_index=True,
-            height=290,
+            height=280,
             column_config={
                 "shipment_id": st.column_config.TextColumn("Shipment ID"),
                 "route_id": st.column_config.TextColumn("Route"),
@@ -965,7 +969,7 @@ def render_risk_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) ->
         )
 
 
-def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str]) -> None:
+def render_planner_tab(store: AppwriteGoldStore, region: str) -> None:
     wh_df = store.bundle.warehouse_inventory if region == "ALL" else store.bundle.warehouse_inventory[store.bundle.warehouse_inventory["region"] == region]
     wh_with_city = _assign_accurate_hub_coords(wh_df)
     city_map = wh_with_city.set_index("warehouse_id")["hub_city"].to_dict()
@@ -1006,8 +1010,8 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     x=pd.concat([tft["forecast_date"], tft["forecast_date"][::-1]]),
                     y=pd.concat([tft["p90_pred"], tft["p10_pred"][::-1]]),
                     fill="toself",
-                    fillcolor="rgba(56, 189, 248, 0.16)",
-                    line={"color": "rgba(255,255,255,0)", "shape": "spline"},
+                    fillcolor=ACCENT["band"],
+                    line={"color": "rgba(0,0,0,0)", "shape": "spline"},
                     name="80% Expected Range",
                     hoverinfo="skip",
                 )
@@ -1017,7 +1021,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     x=tft["forecast_date"],
                     y=tft["p50_pred"],
                     name="Deep Learning Range",
-                    line={"color": t["cyan"], "width": 2.2, "shape": "spline"},
+                    line={"color": ACCENT["sky"], "width": 2.2, "shape": "spline"},
                 )
             )
         if not lgbm.empty:
@@ -1026,7 +1030,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     x=lgbm["forecast_date"],
                     y=lgbm["p50_pred"],
                     name="ML Demand Model",
-                    line={"color": t["violet"], "width": 2.4, "shape": "spline"},
+                    line={"color": ACCENT["indigo"], "width": 2.4, "shape": "spline"},
                 )
             )
         if not sma.empty:
@@ -1035,7 +1039,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     x=sma["forecast_date"],
                     y=sma["p50_pred"],
                     name="7-Day Baseline",
-                    line={"color": t["muted"], "width": 1.6, "dash": "dot"},
+                    line={"color": ACCENT["slate"], "width": 1.6, "dash": "dot"},
                 )
             )
             fig_fc.add_trace(
@@ -1044,15 +1048,15 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     y=sma["actual_units"],
                     name="Actual Demand",
                     mode="lines+markers",
-                    line={"color": t["emerald"], "width": 2.4, "shape": "spline"},
+                    line={"color": ACCENT["emerald"], "width": 2.4, "shape": "spline"},
                     marker={"size": 6},
                 )
             )
-        layout_fc = _plotly_layout(f"14-Day Daily Demand Forecast - {sel_wh} ({city_map.get(sel_wh, '')})", t, height=340)
+        layout_fc = _plotly_layout(f"14-Day Daily Demand Forecast - {sel_wh} ({city_map.get(sel_wh, '')})", height=340)
         layout_fc["hovermode"] = "x unified"
         fig_fc.update_layout(**layout_fc)
         fig_fc.update_yaxes(title_text="Daily Units")
-        st.plotly_chart(fig_fc, **STRETCH, config={"displayModeBar": False})
+        st.plotly_chart(fig_fc, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with top_right, st.container(border=True):
         dl_models = store.bundle.model_metrics.get("dl_demand_forecast", {}).get("models", {})
@@ -1069,26 +1073,28 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
                     name="Error (WMAPE %)",
                     x=clean_names,
                     y=[dl_models[m].get("wmape_pct", 0.0) for m in dl_models],
-                    marker_color=t["cyan"],
+                    marker={"color": ACCENT["sky"], "line": {"width": 0}},
                     text=[f"{dl_models[m].get('wmape_pct', 0.0):.1f}%" for m in dl_models],
                     textposition="outside",
+                    cliponaxis=False,
                 ),
                 go.Bar(
                     name="Range Reliability (%)",
                     x=clean_names,
                     y=[dl_models[m].get("coverage_80_pct", 0.0) for m in dl_models],
-                    marker_color=t["emerald"],
+                    marker={"color": ACCENT["emerald"], "line": {"width": 0}},
                     text=[f"{dl_models[m].get('coverage_80_pct', 0.0):.1f}%" for m in dl_models],
                     textposition="outside",
+                    cliponaxis=False,
                 ),
             ]
         )
         fig_bench.update_layout(
-            **_plotly_layout(f"Forecast Accuracy Across All {n_forecast_wh} Warehouses", t, height=320),
+            **_plotly_layout(f"Forecast Accuracy Across {n_forecast_wh} Warehouses", height=320),
             barmode="group",
         )
         fig_bench.update_yaxes(range=[0, max_val * 1.24])
-        st.plotly_chart(fig_bench, **STRETCH, config={"displayModeBar": False})
+        st.plotly_chart(fig_bench, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
         score_df = pd.DataFrame(
             [
@@ -1183,7 +1189,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str, t: dict[str, str])
     )
 
 
-def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str, t: dict[str, str]) -> None:
+def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str) -> None:
     if "advisor_messages" not in st.session_state:
         st.session_state["advisor_messages"] = []
     if "latest_brief" not in st.session_state:
@@ -1251,19 +1257,19 @@ def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str, t: dict[s
             if getattr(brief, "generated_by", "ai") == "telemetry":
                 st.caption("Built directly from live telemetry (AI engine under temporary high demand).")
             st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{t['rose']};'>Top Delay Risks</b><ul>"
+                f"<div class='ls-brief-card'><b style='color:{ACCENT['rose']};'>Top Delay Risks</b><ul>"
                 + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.top_delay_risks)
                 + "</ul></div>",
                 unsafe_allow_html=True,
             )
             st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{t['amber']};'>Inventory & Restocking Actions</b><ul>"
+                f"<div class='ls-brief-card'><b style='color:{ACCENT['amber']};'>Inventory & Restocking Actions</b><ul>"
                 + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.inventory_actions)
                 + "</ul></div>",
                 unsafe_allow_html=True,
             )
             st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{t['emerald']};'>Cost-Saving Playbooks</b><ul>"
+                f"<div class='ls-brief-card'><b style='color:{ACCENT['emerald']};'>Cost-Saving Playbooks</b><ul>"
                 + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.cost_saving_playbooks)
                 + "</ul></div>",
                 unsafe_allow_html=True,
@@ -1277,7 +1283,7 @@ def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str, t: dict[s
             )
 
 
-def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
+def render_scale_tab(store: AppwriteGoldStore) -> None:
     eng = pd.DataFrame(store.bundle.engine_benchmark.get("results", []))
     dag = store.bundle.spark_dag_metrics
     base = dag.get("baseline", {})
@@ -1293,9 +1299,10 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
                 go.Bar(
                     x=eng["engine"],
                     y=eng["total_sec"],
-                    marker_color=[t["rose"], t["emerald"], t["cyan"]],
+                    marker={"color": [ACCENT["rose"], ACCENT["emerald"], ACCENT["sky"]], "line": {"width": 0}},
                     text=[f"{v:.2f}s" for v in eng["total_sec"]],
                     textposition="outside",
+                    cliponaxis=False,
                     showlegend=False,
                 ),
                 row=1,
@@ -1305,19 +1312,34 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
                 go.Bar(
                     x=eng["engine"],
                     y=eng["ram_delta_mb"],
-                    marker_color=[t["rose"], t["emerald"], t["cyan"]],
+                    marker={"color": [ACCENT["rose"], ACCENT["emerald"], ACCENT["sky"]], "line": {"width": 0}},
                     text=[f"{v:.0f} MB" for v in eng["ram_delta_mb"]],
                     textposition="outside",
+                    cliponaxis=False,
                     showlegend=False,
                 ),
                 row=1,
                 col=2,
             )
-            fig_eng.update_yaxes(range=[0, max_sec * 1.25], gridcolor=t["grid"], row=1, col=1)
-            fig_eng.update_yaxes(range=[0, max_ram * 1.25], gridcolor=t["grid"], row=1, col=2)
-        fig_eng.update_layout(**_plotly_layout("Data Engine Benchmark (5,000,000 Shipments)", t, height=360, show_legend=False))
-        fig_eng.update_layout(margin={"l": 44, "r": 18, "t": 68, "b": 40})
-        st.plotly_chart(fig_eng, **STRETCH, config={"displayModeBar": False})
+            fig_eng.update_yaxes(
+                range=[0, max_sec * 1.25],
+                automargin=True,
+                gridcolor="rgba(128, 128, 128, 0.16)",
+                griddash="dot",
+                row=1,
+                col=1,
+            )
+            fig_eng.update_yaxes(
+                range=[0, max_ram * 1.25],
+                automargin=True,
+                gridcolor="rgba(128, 128, 128, 0.16)",
+                griddash="dot",
+                row=1,
+                col=2,
+            )
+        fig_eng.update_layout(**_plotly_layout("Data Engine Benchmark (5,000,000 Shipments)", height=365, show_legend=False))
+        fig_eng.update_layout(margin={"l": 18, "r": 18, "t": 68, "b": 42})
+        st.plotly_chart(fig_eng, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with right, st.container(border=True):
         fig_dag = make_subplots(rows=1, cols=2, subplot_titles=("Query Runtime (sec)", "Join Plan Breakdown"))
@@ -1327,9 +1349,10 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
             go.Bar(
                 x=["Unoptimized", "Tuned"],
                 y=[b_sec, o_sec],
-                marker_color=[t["rose"], t["emerald"]],
+                marker={"color": [ACCENT["rose"], ACCENT["emerald"]], "line": {"width": 0}},
                 text=[f"{b_sec:.2f}s", f"{o_sec:.2f}s"],
                 textposition="outside",
+                cliponaxis=False,
                 showlegend=False,
             ),
             row=1,
@@ -1340,9 +1363,10 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
                 name="Unoptimized",
                 x=["Heavy Shuffle", "Fast Broadcast"],
                 y=[base.get("sort_merge_joins", 0), base.get("broadcast_joins", 0)],
-                marker_color=t["rose"],
+                marker={"color": ACCENT["rose"], "line": {"width": 0}},
                 text=[str(base.get("sort_merge_joins", 0)), str(base.get("broadcast_joins", 0))],
                 textposition="outside",
+                cliponaxis=False,
             ),
             row=1,
             col=2,
@@ -1352,32 +1376,40 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
                 name="Tuned",
                 x=["Heavy Shuffle", "Fast Broadcast"],
                 y=[opt.get("sort_merge_joins", 0), opt.get("broadcast_joins", 0)],
-                marker_color=t["emerald"],
+                marker={"color": ACCENT["emerald"], "line": {"width": 0}},
                 text=[str(opt.get("sort_merge_joins", 0)), str(opt.get("broadcast_joins", 0))],
                 textposition="outside",
+                cliponaxis=False,
             ),
             row=1,
             col=2,
         )
-        fig_dag.update_yaxes(range=[0, max(b_sec, o_sec, 1.0) * 1.25], gridcolor=t["grid"], row=1, col=1)
-        fig_dag.update_yaxes(range=[0, max(base.get("sort_merge_joins", 0), opt.get("broadcast_joins", 0), 1) * 1.3], gridcolor=t["grid"], row=1, col=2)
+        fig_dag.update_yaxes(
+            range=[0, max(b_sec, o_sec, 1.0) * 1.25],
+            automargin=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+            row=1,
+            col=1,
+        )
+        fig_dag.update_yaxes(
+            range=[0, max(base.get("sort_merge_joins", 0), opt.get("broadcast_joins", 0), 1) * 1.32],
+            automargin=True,
+            gridcolor="rgba(128, 128, 128, 0.16)",
+            griddash="dot",
+            row=1,
+            col=2,
+        )
         fig_dag.update_layout(
-            **_plotly_layout(f"Distributed Query Optimization ({dag.get('speedup_x', '-')}x Faster)", t, height=360),
+            **_plotly_layout(
+                f"Distributed Query Optimization ({dag.get('speedup_x', '-')}x Faster)",
+                height=365,
+                legend_bottom=True,
+            ),
             barmode="group",
         )
-        fig_dag.update_layout(
-            margin={"l": 44, "r": 18, "t": 68, "b": 58},
-            legend={
-                "orientation": "h",
-                "yanchor": "top",
-                "y": -0.18,
-                "xanchor": "center",
-                "x": 0.5,
-                "bgcolor": "rgba(0,0,0,0)",
-                "font": {"size": 11},
-            },
-        )
-        st.plotly_chart(fig_dag, **STRETCH, config={"displayModeBar": False})
+        fig_dag.update_layout(margin={"l": 18, "r": 18, "t": 68, "b": 62})
+        st.plotly_chart(fig_dag, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     st.divider()
     st.markdown("<div class='ls-section-title'>Enterprise Cloud Scaling Estimator (1x to 100x Volume)</div>", unsafe_allow_html=True)
@@ -1402,8 +1434,7 @@ def render_scale_tab(store: AppwriteGoldStore, t: dict[str, str]) -> None:
 
 
 def main() -> None:
-    if "theme" not in st.session_state:
-        st.session_state["theme"] = "light"
+    _inject_layout_css()
 
     try:
         store, advisor = get_services()
@@ -1413,24 +1444,6 @@ def main() -> None:
     regions = ["ALL", *store.regions]
 
     with st.sidebar:
-        st.markdown("### Appearance")
-        b_light, b_dark = st.columns(2)
-        if b_light.button(
-            "Light",
-            type="primary" if st.session_state["theme"] == "light" else "secondary",
-            **STRETCH,
-        ):
-            st.session_state["theme"] = "light"
-            st.rerun()
-        if b_dark.button(
-            "Dark",
-            type="primary" if st.session_state["theme"] == "dark" else "secondary",
-            **STRETCH,
-        ):
-            st.session_state["theme"] = "dark"
-            st.rerun()
-
-        st.divider()
         st.markdown("### LogiScale Controls")
         sel_region = st.selectbox("Operating Region", regions, format_func=lambda r: "All Regions" if r == "ALL" else r)
         horizon_map = {"Full Year (365 Days)": 0, "Last 90 Days": 90, "Last 30 Days": 30}
@@ -1459,17 +1472,14 @@ def main() -> None:
             st.cache_resource.clear()
             st.rerun()
 
-    t = THEMES[st.session_state["theme"]]
-    _inject_theme_css(t)
-
     region_display = "All Regions" if sel_region == "ALL" else f"{sel_region} Region"
     st.markdown(
         f"""
         <div class="ls-banner">
             <span class="ls-live-pill"><span class="ls-live-dot"></span>LIVE NETWORK MONITOR</span>
-            <h2 style="margin:6px 0 2px 0; font-weight:700; color:{t['text']};">LogiScale Supply Chain Control Tower</h2>
-            <div style="font-size:13px; color:{t['muted']};">
-                Active Scope: <b style="color:{t['text']};">{region_display}</b> &middot; Window: <b style="color:{t['text']};">{sel_horizon_label}</b>
+            <h1 class="ls-banner-title">LogiScale Supply Chain Control Tower</h1>
+            <div class="ls-banner-sub">
+                Active Scope: <b>{html.escape(region_display)}</b> &middot; Window: <b>{html.escape(sel_horizon_label)}</b>
             </div>
         </div>
         """,
@@ -1484,19 +1494,15 @@ def main() -> None:
     otif_gap = round(snap["otif_pct"] - OTIF_TARGET_PCT, 1)
     min_doc = float(wh["days_of_cover"].min()) if len(wh) else 0.0
 
-    k1, k2, k3, k4, k5 = st.columns(5, gap="small")
-    with k1:
-        _render_kpi_card("Shipments Monitored", f"{snap['total_shipments']:,}", f"Across {len(routes)} active routes", t["cyan"], region_display)
-    with k2:
-        _render_kpi_card("On-Time In-Full", f"{snap['otif_pct']:.2f}%", f"Avg delay: {snap['avg_delay_min']:.1f} min", t["emerald"] if snap["otif_pct"] >= OTIF_TARGET_PCT else t["amber"], f"{otif_gap:+.1f}% vs target")
-    with k3:
-        _render_kpi_card("Severe Delay (P90)", f"{snap['p90_delay_min']:.1f} min", f"Extreme tail (P99): {p99_delay:.1f} min", t["amber"], "SLA Tail")
-    with k4:
-        _render_kpi_card("Detention Exposure", f"${snap['total_detention_usd'] / 1e6:.2f}M", f"${cost_per_ship:.2f}/shipment | {snap['gps_anomalies']:,} GPS alerts", t["rose"], "Cost Impact")
-    with k5:
-        _render_kpi_card("Stockout Watch", f"{snap['warehouses_at_stockout_risk']} / {snap['warehouses_total']}", f"Lowest inventory cover: {min_doc:.1f} days", t["rose"] if snap["warehouses_at_stockout_risk"] > 0 else t["emerald"], "Below Reorder")
-
-    st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
+    _render_kpi_grid(
+        [
+            ("Shipments Monitored", f"{snap['total_shipments']:,}", f"Across {len(routes)} active routes", ACCENT["sky"], region_display),
+            ("On-Time In-Full", f"{snap['otif_pct']:.2f}%", f"Avg delay: {snap['avg_delay_min']:.1f} min", ACCENT["emerald"] if snap["otif_pct"] >= OTIF_TARGET_PCT else ACCENT["amber"], f"{otif_gap:+.1f}% vs target"),
+            ("Severe Delay (P90)", f"{snap['p90_delay_min']:.1f} min", f"Extreme tail (P99): {p99_delay:.1f} min", ACCENT["amber"], "SLA Tail"),
+            ("Detention Exposure", f"${snap['total_detention_usd'] / 1e6:.2f}M", f"${cost_per_ship:.2f}/shipment | {snap['gps_anomalies']:,} GPS alerts", ACCENT["rose"], "Cost Impact"),
+            ("Stockout Watch", f"{snap['warehouses_at_stockout_risk']} / {snap['warehouses_total']}", f"Lowest inventory cover: {min_doc:.1f} days", ACCENT["rose"] if snap["warehouses_at_stockout_risk"] > 0 else ACCENT["emerald"], "Below Reorder"),
+        ]
+    )
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
@@ -1509,15 +1515,15 @@ def main() -> None:
     )
 
     with tab1:
-        render_overview_tab(store, sel_region, horizon_days, t)
+        render_overview_tab(store, sel_region, horizon_days)
     with tab2:
-        render_risk_tab(store, sel_region, t)
+        render_risk_tab(store, sel_region)
     with tab3:
-        render_planner_tab(store, sel_region, t)
+        render_planner_tab(store, sel_region)
     with tab4:
-        render_advisor_tab(advisor, sel_region, t)
+        render_advisor_tab(advisor, sel_region)
     with tab5:
-        render_scale_tab(store, t)
+        render_scale_tab(store)
 
 
 if __name__ == "__main__":
