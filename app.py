@@ -7,8 +7,8 @@ Run locally:
 from __future__ import annotations
 
 import html
-import math
 import re
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -31,17 +31,36 @@ st.set_page_config(
 
 def _stretch_kwargs() -> dict[str, Any]:
     """Use `width='stretch'` on Streamlit >= 1.50; `use_container_width=True` earlier."""
-    try:
-        major, minor = (int(p) for p in st.__version__.split(".")[:2])
-    except ValueError:
+    match = re.match(r"(\d+)\.(\d+)", st.__version__)
+    if match is None:
         return {"width": "stretch"}
-    return {"width": "stretch"} if (major, minor) >= (1, 50) else {"use_container_width": True}
+    version = (int(match.group(1)), int(match.group(2)))
+    return {"width": "stretch"} if version >= (1, 50) else {"use_container_width": True}
 
 
 STRETCH: dict[str, Any] = _stretch_kwargs()
 
+# --------------------------------------------------------------------------------------
+# Business constants
+# --------------------------------------------------------------------------------------
 OTIF_TARGET_PCT = 85.0
 HOLDING_COST_PER_UNIT_USD = 2.5
+LATE_RISK_THRESHOLD_PCT = 75.0
+TOP_N_ROUTES = 10
+TOP_N_CORRIDORS = 5
+QUEUE_ROWS = 80
+WEBGL_SCATTER_THRESHOLD = 2_000
+ADVISOR_HISTORY_LIMIT = 12
+
+HORIZONS: dict[str, int] = {"Full Year (365 Days)": 0, "Last 90 Days": 90, "Last 30 Days": 30}
+
+SERVICE_LEVELS: dict[str, float] = {
+    "90% Service Level": 1.28,
+    "95% Service Level (Standard)": 1.645,
+    "97.5% Service Level": 1.96,
+    "99% Service Level (Critical)": 2.33,
+}
+DEFAULT_SERVICE_LEVEL = "95% Service Level (Standard)"
 
 # Theme-neutral, colorblind-safe accents that stay crisp on both Light and Dark Streamlit themes.
 ACCENT = {
@@ -54,11 +73,18 @@ ACCENT = {
     "corridor": "rgba(225, 29, 72, 0.58)",
     "band": "rgba(2, 132, 199, 0.14)",
 }
+GRID_COLOR = "rgba(128, 128, 128, 0.16)"
 
-CHART_CONFIG: dict[str, Any] = {
-    "displayModeBar": False,
-    "responsive": True,
+# Stable colour per region so a region keeps its colour whichever filter is active.
+REGION_COLORS: dict[str, str] = {
+    "North": ACCENT["sky"],
+    "South": ACCENT["indigo"],
+    "West": ACCENT["amber"],
+    "East": ACCENT["rose"],
+    "Central": ACCENT["emerald"],
 }
+
+CHART_CONFIG: dict[str, Any] = {"displayModeBar": False, "responsive": True}
 
 FEATURE_LABELS: dict[str, str] = {
     "weather": "Weather Conditions",
@@ -87,6 +113,42 @@ QUICK_PROMPTS: list[str] = [
     "Which carriers and weather conditions drive the highest predicted delays?",
     "Which warehouses need urgent restocking right now and what is their 14-day outlook?",
 ]
+
+
+@dataclass(frozen=True)
+class ScaleSpec:
+    """Projected infrastructure footprint for a shipment-volume tier."""
+
+    storage: str
+    cluster: str
+    runtime: str
+    cost: str
+    note: str
+
+
+SCALE_TIERS: dict[str, ScaleSpec] = {
+    "1x Current (5M Shipments)": ScaleSpec(
+        "70.3 MB compressed",
+        "Single-Node Dev Cluster",
+        "35.4 sec daily batch",
+        "$0 / month",
+        "Current verified benchmark with 100% row parity.",
+    ),
+    "10x Regional Growth (50M Shipments)": ScaleSpec(
+        "~0.70 GB compressed",
+        "1 Driver + 4 Spot Workers (16 GB each)",
+        "~2.1 min daily batch",
+        "$14 - $28 / month",
+        "Estimate: single-machine pandas runs out of RAM; adaptive cloud Spark handles skew seamlessly.",
+    ),
+    "100x Enterprise (500M Shipments)": ScaleSpec(
+        "~7.0 GB compressed",
+        "1 Driver + 16 Spot Workers (32 GB each)",
+        "~6.5 min daily batch",
+        "$120 - $210 / month",
+        "Estimate: date-partitioned incremental loads keep executive dashboards sub-second.",
+    ),
+}
 
 REGION_HUBS: dict[str, list[tuple[str, float, float]]] = {
     "North": [
@@ -162,6 +224,10 @@ REGION_HUBS: dict[str, list[tuple[str, float, float]]] = {
 }
 
 
+# --------------------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------------------
+@st.cache_data(show_spinner=False)
 def _assign_accurate_hub_coords(wh: pd.DataFrame) -> pd.DataFrame:
     """Map each warehouse deterministically to a real Indian city inside its true region."""
     df = wh.sort_values(["region", "warehouse_id"]).copy()
@@ -184,184 +250,16 @@ def _assign_accurate_hub_coords(wh: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _scope(df: pd.DataFrame, region: str) -> pd.DataFrame:
+    """Restrict a frame with a `region` column to the selected scope."""
+    return df if region == "ALL" else df[df["region"] == region]
+
+
 def _is_native_dark_theme() -> bool:
     """Read Streamlit's active native theme without overriding it."""
     ctx = getattr(st, "context", None)
     theme_info = getattr(ctx, "theme", None)
     return str(getattr(theme_info, "type", "light")).lower() == "dark"
-
-
-def _inject_layout_css() -> None:
-    """Inject theme-neutral layout CSS with responsive auto-fit grids for page zoom."""
-    st.markdown(
-        """
-        <style>
-            .block-container {
-                padding-top: 2.2rem;
-                padding-bottom: 2.5rem;
-                max-width: 1560px;
-            }
-            /* Subtle adaptive banner using Streamlit's own CSS variables */
-            .ls-banner {
-                background: var(--secondary-background-color);
-                border: 1px solid rgba(128, 128, 128, 0.22);
-                border-radius: 14px;
-                padding: 1rem 1.35rem;
-                margin-bottom: 1rem;
-            }
-            .ls-banner-title {
-                margin: 0.35rem 0 0.15rem 0;
-                font-size: clamp(1.25rem, 2.2vw, 1.75rem);
-                font-weight: 700;
-                line-height: 1.2;
-                color: var(--text-color);
-            }
-            .ls-banner-sub {
-                font-size: 0.85rem;
-                opacity: 0.80;
-                color: var(--text-color);
-            }
-            .ls-live-pill {
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-                padding: 2px 10px;
-                border-radius: 999px;
-                font-size: 0.68rem;
-                font-weight: 700;
-                letter-spacing: 0.05em;
-                color: #10b981;
-                background: rgba(16, 185, 129, 0.13);
-                border: 1px solid rgba(16, 185, 129, 0.35);
-            }
-            .ls-live-dot {
-                width: 7px;
-                height: 7px;
-                border-radius: 50%;
-                background: #10b981;
-            }
-            /* Dynamic auto-fit KPI grid: smoothly reflows 5 -> 3 -> 2 -> 1 cols on zoom */
-            .ls-kpi-grid {
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-                gap: 0.75rem;
-                margin-bottom: 0.85rem;
-            }
-            .ls-kpi {
-                background: var(--secondary-background-color);
-                border: 1px solid rgba(128, 128, 128, 0.22);
-                border-radius: 12px;
-                padding: 0.85rem 1rem;
-                min-width: 0;
-                display: flex;
-                flex-direction: column;
-                justify-content: space-between;
-            }
-            .ls-kpi-top {
-                display: flex;
-                flex-wrap: wrap;
-                justify-content: space-between;
-                align-items: center;
-                gap: 0.35rem;
-                margin-bottom: 0.45rem;
-            }
-            .ls-kpi-label {
-                font-size: 0.70rem;
-                font-weight: 700;
-                text-transform: uppercase;
-                letter-spacing: 0.04em;
-                opacity: 0.75;
-                color: var(--text-color);
-            }
-            .ls-kpi-val {
-                font-size: clamp(1.25rem, 1.8vw, 1.55rem);
-                font-weight: 700;
-                line-height: 1.15;
-                font-variant-numeric: tabular-nums;
-                color: var(--text-color);
-            }
-            .ls-kpi-sub {
-                font-size: 0.74rem;
-                opacity: 0.72;
-                margin-top: 0.35rem;
-                color: var(--text-color);
-            }
-            .ls-badge {
-                font-size: 0.64rem;
-                font-weight: 700;
-                padding: 2px 7px;
-                border-radius: 999px;
-                white-space: nowrap;
-            }
-            .ls-section-title {
-                font-size: 0.98rem;
-                font-weight: 700;
-                color: var(--text-color);
-                margin: 0.35rem 0 0.5rem 0;
-            }
-            .ls-brief-card {
-                background: var(--secondary-background-color);
-                border: 1px solid rgba(128, 128, 128, 0.22);
-                border-radius: 12px;
-                padding: 0.85rem 1rem;
-                margin-bottom: 0.65rem;
-                color: var(--text-color);
-            }
-            .ls-brief-card ul {
-                margin: 0.4rem 0 0 0;
-                padding-left: 1.15rem;
-            }
-            .ls-brief-card li {
-                margin-bottom: 0.25rem;
-                font-size: 0.84rem;
-            }
-            /* Native Streamlit metrics grow evenly inside containers */
-            div[data-testid="stMetric"] {
-                background: var(--secondary-background-color);
-                border: 1px solid rgba(128, 128, 128, 0.20);
-                border-radius: 10px;
-                padding: 0.7rem 0.95rem;
-            }
-            /* Dynamic column reflow when browser zooms in or viewport narrows */
-            @media (max-width: 1120px) {
-                div[data-testid="stHorizontalBlock"] {
-                    flex-wrap: wrap !important;
-                    gap: 0.75rem !important;
-                }
-                div[data-testid="stHorizontalBlock"] > div[data-testid="column"],
-                div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
-                    flex: 1 1 360px !important;
-                    min-width: 280px !important;
-                }
-            }
-            @media (max-width: 720px) {
-                .block-container {
-                    padding-top: 1.5rem;
-                    padding-left: 1rem;
-                    padding-right: 1rem;
-                }
-                .ls-kpi-grid {
-                    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-                }
-            }
-            div[data-testid="stTabs"] button {
-                font-weight: 600;
-            }
-            div[data-testid="stVerticalBlockBorderWrapper"] {
-                border-radius: 12px;
-            }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-@st.cache_resource(ttl=3600, show_spinner="Loading live network telemetry...")
-def get_services() -> tuple[AppwriteGoldStore, GeminiSupplyChainCopilot]:
-    """Initialize and cache the data store and AI operations advisor."""
-    data_store = AppwriteGoldStore(prefer_appwrite=True)
-    advisor = GeminiSupplyChainCopilot(data_store)
-    return data_store, advisor
 
 
 def _clean_feature_name(raw: str) -> str:
@@ -375,6 +273,28 @@ def _clean_model_name(raw: str) -> str:
 def _md_safe(text: str) -> str:
     """Escape bare dollar signs so st.markdown renders currency instead of LaTeX."""
     return re.sub(r"(?<!\\)\$", r"\\$", str(text))
+
+
+def _padded_range(
+    values: pd.Series | list[float],
+    *,
+    min_pad: float = 0.5,
+    pad_frac: float = 0.15,
+    floor: float | None = 0.0,
+    cap: float | None = None,
+) -> list[float] | None:
+    """Return a padded [lo, hi] axis range, or None when there is nothing to plot."""
+    series = pd.Series(values, dtype="float64").dropna()
+    if series.empty:
+        return None
+    lo, hi = float(series.min()), float(series.max())
+    pad = max((hi - lo) * pad_frac, min_pad)
+    lo, hi = lo - pad, hi + pad
+    if floor is not None:
+        lo = max(floor, lo)
+    if cap is not None:
+        hi = min(cap, hi)
+    return [lo, hi]
 
 
 def _format_brief_markdown(brief: ExecutiveBrief, region: str) -> str:
@@ -397,12 +317,195 @@ def _format_brief_markdown(brief: ExecutiveBrief, region: str) -> str:
     return "\n".join(lines)
 
 
+# --------------------------------------------------------------------------------------
+# Styling
+# --------------------------------------------------------------------------------------
+LAYOUT_CSS = """
+<style>
+    .block-container {
+        padding-top: 2.2rem;
+        padding-bottom: 2.5rem;
+        max-width: 1560px;
+    }
+    /* Subtle adaptive banner using Streamlit's own CSS variables */
+    .ls-banner {
+        background: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, 0.22);
+        border-radius: 14px;
+        padding: 1rem 1.35rem;
+        margin-bottom: 1rem;
+    }
+    .ls-banner-title {
+        margin: 0.35rem 0 0.15rem 0;
+        font-size: clamp(1.25rem, 2.2vw, 1.75rem);
+        font-weight: 700;
+        line-height: 1.2;
+        color: var(--text-color);
+    }
+    .ls-banner-sub {
+        font-size: 0.85rem;
+        opacity: 0.80;
+        color: var(--text-color);
+    }
+    .ls-live-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 10px;
+        border-radius: 999px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        color: #10b981;
+        background: rgba(16, 185, 129, 0.13);
+        border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+    .ls-live-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #10b981;
+    }
+    /* Dynamic auto-fit KPI grid: smoothly reflows 5 -> 3 -> 2 -> 1 cols on zoom */
+    .ls-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 0.75rem;
+        margin-bottom: 0.85rem;
+    }
+    .ls-kpi {
+        background: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, 0.22);
+        border-radius: 12px;
+        padding: 0.85rem 1rem;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+    .ls-kpi-top {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.35rem;
+        margin-bottom: 0.45rem;
+    }
+    .ls-kpi-label {
+        font-size: 0.70rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        opacity: 0.75;
+        color: var(--text-color);
+    }
+    .ls-kpi-val {
+        font-size: clamp(1.25rem, 1.8vw, 1.55rem);
+        font-weight: 700;
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-color);
+    }
+    .ls-kpi-sub {
+        font-size: 0.74rem;
+        opacity: 0.72;
+        margin-top: 0.35rem;
+        color: var(--text-color);
+    }
+    .ls-badge {
+        font-size: 0.64rem;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        white-space: nowrap;
+    }
+    .ls-section-title {
+        font-size: 0.98rem;
+        font-weight: 700;
+        color: var(--text-color);
+        margin: 0.35rem 0 0.5rem 0;
+    }
+    .ls-brief-card {
+        background: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, 0.22);
+        border-radius: 12px;
+        padding: 0.85rem 1rem;
+        margin-bottom: 0.65rem;
+        color: var(--text-color);
+    }
+    .ls-brief-card ul {
+        margin: 0.4rem 0 0 0;
+        padding-left: 1.15rem;
+    }
+    .ls-brief-card li {
+        margin-bottom: 0.25rem;
+        font-size: 0.84rem;
+    }
+    /* Native Streamlit metrics grow evenly inside containers */
+    div[data-testid="stMetric"] {
+        background: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, 0.20);
+        border-radius: 10px;
+        padding: 0.7rem 0.95rem;
+    }
+    /* Dynamic column reflow when browser zooms in or viewport narrows */
+    @media (max-width: 1120px) {
+        div[data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 0.75rem !important;
+        }
+        div[data-testid="stHorizontalBlock"] > div[data-testid="column"],
+        div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+            flex: 1 1 360px !important;
+            min-width: 280px !important;
+        }
+    }
+    @media (max-width: 720px) {
+        .block-container {
+            padding-top: 1.5rem;
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }
+        .ls-kpi-grid {
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        }
+    }
+    div[data-testid="stTabs"] button {
+        font-weight: 600;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        border-radius: 12px;
+    }
+</style>
+"""
+
+
+def _inject_layout_css() -> None:
+    """Inject theme-neutral layout CSS with responsive auto-fit grids for page zoom."""
+    st.markdown(LAYOUT_CSS, unsafe_allow_html=True)
+
+
+# --------------------------------------------------------------------------------------
+# Services
+# --------------------------------------------------------------------------------------
+@st.cache_resource(ttl=3600, show_spinner="Loading live network telemetry...")
+def get_services() -> tuple[AppwriteGoldStore, GeminiSupplyChainCopilot]:
+    """Initialize and cache the data store and AI operations advisor."""
+    data_store = AppwriteGoldStore(prefer_appwrite=True)
+    advisor = GeminiSupplyChainCopilot(data_store)
+    return data_store, advisor
+
+
+# --------------------------------------------------------------------------------------
+# Plotly helpers
+# --------------------------------------------------------------------------------------
 def _plotly_layout(
     title: str,
     height: int = 360,
     *,
     show_legend: bool = True,
     legend_bottom: bool = False,
+    margin_r: int = 20,
 ) -> dict[str, Any]:
     """Clean, transparent Plotly layout that inherits Streamlit's active theme."""
     legend_cfg: dict[str, Any] = (
@@ -430,52 +533,73 @@ def _plotly_layout(
         "autosize": True,
         "paper_bgcolor": "rgba(0,0,0,0)",
         "plot_bgcolor": "rgba(0,0,0,0)",
-        "title": {
-            "text": title,
-            "font": {"size": 14},
-            "x": 0.0,
-            "y": 0.96,
-            "xanchor": "left",
-        },
+        "title": {"text": title, "font": {"size": 14}, "x": 0.0, "y": 0.96, "xanchor": "left"},
         "height": height,
         "margin": {
             "l": 16,
-            "r": 20,
+            "r": margin_r,
             "t": 68 if (show_legend and not legend_bottom) else 48,
             "b": 56 if legend_bottom else 36,
         },
         "hovermode": "closest",
-        "xaxis": {
-            "automargin": True,
-            "showgrid": False,
-            "zeroline": False,
-        },
-        "yaxis": {
-            "automargin": True,
-            "gridcolor": "rgba(128, 128, 128, 0.16)",
-            "griddash": "dot",
-            "zeroline": False,
-        },
+        "xaxis": {"automargin": True, "showgrid": False, "zeroline": False},
+        "yaxis": {"automargin": True, "gridcolor": GRID_COLOR, "griddash": "dot", "zeroline": False},
         "showlegend": show_legend,
         "legend": legend_cfg,
     }
 
 
-def _render_kpi_grid(cards: list[tuple[str, str, str, str, str]]) -> None:
+def _style_hbar(fig: go.Figure, title: str, x_title: str, max_value: float, height: int) -> go.Figure:
+    """Shared styling for the horizontal bar charts (value labels sit outside the bars)."""
+    fig.update_layout(**_plotly_layout(title, height=height, show_legend=False, margin_r=48))
+    fig.update_xaxes(
+        title_text=x_title,
+        range=[0, max(max_value, 1.0) * 1.24],
+        showgrid=True,
+        gridcolor=GRID_COLOR,
+        griddash="dot",
+    )
+    fig.update_yaxes(showgrid=False)
+    return fig
+
+
+def _bar_axis_style(fig: go.Figure, max_value: float, **subplot: int) -> None:
+    fig.update_yaxes(
+        range=[0, max(max_value, 1.0) * 1.25],
+        automargin=True,
+        gridcolor=GRID_COLOR,
+        griddash="dot",
+        **subplot,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# KPI cards
+# --------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class KpiCard:
+    label: str
+    value: str
+    subtitle: str
+    accent: str
+    badge: str
+
+
+def _render_kpi_grid(cards: list[KpiCard]) -> None:
     """Render a responsive auto-fit CSS Grid of KPI cards."""
     parts = ['<div class="ls-kpi-grid">']
-    for label, value, subtitle, accent, badge in cards:
+    for card in cards:
         parts.append(
             f"""
-            <div class="ls-kpi" style="border-top: 3px solid {accent};">
+            <div class="ls-kpi" style="border-top: 3px solid {card.accent};">
                 <div class="ls-kpi-top">
-                    <span class="ls-kpi-label">{html.escape(label)}</span>
-                    <span class="ls-badge" style="color:{accent}; background:{accent}22; border:1px solid {accent}55;">
-                        {html.escape(badge)}
+                    <span class="ls-kpi-label">{html.escape(card.label)}</span>
+                    <span class="ls-badge" style="color:{card.accent}; background:{card.accent}22; border:1px solid {card.accent}55;">
+                        {html.escape(card.badge)}
                     </span>
                 </div>
-                <div class="ls-kpi-val">{html.escape(value)}</div>
-                <div class="ls-kpi-sub">{html.escape(subtitle)}</div>
+                <div class="ls-kpi-val">{html.escape(card.value)}</div>
+                <div class="ls-kpi-sub">{html.escape(card.subtitle)}</div>
             </div>
             """
         )
@@ -484,26 +608,33 @@ def _render_kpi_grid(cards: list[tuple[str, str, str, str, str]]) -> None:
 
 
 def _filter_daily(daily: pd.DataFrame, region: str, horizon_days: int) -> pd.DataFrame:
-    df = daily if region == "ALL" else daily[daily["region"] == region]
+    df = _scope(daily, region)
     if horizon_days > 0 and not df.empty:
         cutoff = df["event_date"].max() - pd.Timedelta(days=horizon_days - 1)
         df = df[df["event_date"] >= cutoff]
     return df
 
 
+# --------------------------------------------------------------------------------------
+# Network map
+# --------------------------------------------------------------------------------------
 def _build_network_map(
-    wh: pd.DataFrame,
+    hubs: pd.DataFrame,
+    all_hubs: pd.DataFrame,
     routes: pd.DataFrame,
     region: str,
     show_corridors: bool,
 ) -> go.Figure:
-    """Render a clean, geographically accurate MapLibre GL warehouse & corridor map."""
-    fig = go.Figure()
-    wh = _assign_accurate_hub_coords(wh) if not wh.empty else wh
+    """Render a geographically accurate MapLibre GL warehouse & corridor map.
 
-    if show_corridors and not routes.empty and not wh.empty:
-        coords = wh.set_index("warehouse_id")[["lat", "lon"]].to_dict("index")
-        top_corr = routes.sort_values("detention_cost_usd", ascending=False).head(5)
+    `hubs` are the warehouses in scope; `all_hubs` is the full network, so corridors that
+    cross into another region still resolve both endpoints.
+    """
+    fig = go.Figure()
+
+    if show_corridors and not routes.empty and not all_hubs.empty:
+        coords = all_hubs.set_index("warehouse_id")[["lat", "lon"]].to_dict("index")
+        top_corr = routes.sort_values("detention_cost_usd", ascending=False).head(TOP_N_CORRIDORS)
         lats: list[float | None] = []
         lons: list[float | None] = []
         for row in top_corr.itertuples(index=False):
@@ -524,14 +655,11 @@ def _build_network_map(
                 )
             )
 
-    if not wh.empty:
-        max_dem = max(float(wh["avg_demand_30d"].max()), 1.0)
-        healthy = wh[wh["stockout_risk"] == 0]
-        at_risk = wh[wh["stockout_risk"] == 1]
-
+    if not hubs.empty:
+        max_dem = max(float(hubs["avg_demand_30d"].max()), 1.0)
         for label, sub, color, base_size in (
-            ("Healthy Hub", healthy, ACCENT["emerald"], 9.0),
-            ("Restock Needed", at_risk, ACCENT["rose"], 13.0),
+            ("Healthy Hub", hubs[hubs["stockout_risk"] == 0], ACCENT["emerald"], 9.0),
+            ("Restock Needed", hubs[hubs["stockout_risk"] == 1], ACCENT["rose"], 13.0),
         ):
             if sub.empty:
                 continue
@@ -554,20 +682,14 @@ def _build_network_map(
                     name=f"{label} ({len(sub)})",
                     text=hover_text,
                     hoverinfo="text",
-                    marker={
-                        "size": sizes,
-                        "color": color,
-                        "opacity": 0.90,
-                    },
+                    marker={"size": sizes, "color": color, "opacity": 0.90},
                 )
             )
-        center_lat = float(wh["lat"].mean())
-        center_lon = float(wh["lon"].mean())
+        center_lat = float(hubs["lat"].mean())
+        center_lon = float(hubs["lon"].mean())
     else:
         center_lat, center_lon = 22.0, 79.5
 
-    map_style = "carto-darkmatter" if _is_native_dark_theme() else "carto-positron"
-    zoom_level = 3.8 if region == "ALL" else 5.1
     fig.update_layout(
         autosize=True,
         paper_bgcolor="rgba(0,0,0,0)",
@@ -578,9 +700,9 @@ def _build_network_map(
             "y": 0.97,
         },
         map={
-            "style": map_style,
+            "style": "carto-darkmatter" if _is_native_dark_theme() else "carto-positron",
             "center": {"lat": center_lat, "lon": center_lon},
-            "zoom": zoom_level,
+            "zoom": 3.8 if region == "ALL" else 5.1,
         },
         height=420,
         margin={"l": 4, "r": 4, "t": 62, "b": 4},
@@ -597,10 +719,133 @@ def _build_network_map(
     return fig
 
 
+# --------------------------------------------------------------------------------------
+# Tab 1: Operations overview
+# --------------------------------------------------------------------------------------
+def _build_trend_figure(daily_agg: pd.DataFrame) -> go.Figure:
+    fig = make_subplots(specs=[[{"secondary_y": True}]])
+    fig.add_trace(
+        go.Scatter(
+            x=daily_agg["event_date"],
+            y=daily_agg["rolling_7d_delay"],
+            name="7-Day Avg Delay",
+            line={"color": ACCENT["sky"], "width": 2.4, "shape": "spline"},
+            hovertemplate="7-Day Avg Delay: %{y:.2f} min<extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=daily_agg["event_date"],
+            y=daily_agg["rolling_30d_delay"],
+            name="30-Day Baseline",
+            line={"color": ACCENT["amber"], "width": 2.0, "dash": "dash", "shape": "spline"},
+            hovertemplate="30-Day Baseline: %{y:.2f} min<extra></extra>",
+        ),
+        secondary_y=False,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=daily_agg["event_date"],
+            y=daily_agg["otif_smooth"],
+            name="7-Day OTIF %",
+            line={"color": ACCENT["emerald"], "width": 2.2, "shape": "spline"},
+            hovertemplate="OTIF (7d Avg): %{y:.2f}%<extra></extra>",
+        ),
+        secondary_y=True,
+    )
+    if not daily_agg.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=[daily_agg["event_date"].min(), daily_agg["event_date"].max()],
+                y=[OTIF_TARGET_PCT, OTIF_TARGET_PCT],
+                name=f"OTIF Target ({OTIF_TARGET_PCT:.0f}%)",
+                mode="lines",
+                line={"color": ACCENT["emerald"], "width": 1.4, "dash": "dot"},
+                opacity=0.7,
+                hoverinfo="skip",
+            ),
+            secondary_y=True,
+        )
+
+    layout = _plotly_layout("Delivery Delay Trend vs. On-Time In-Full (OTIF %)", height=365)
+    layout["hovermode"] = "x unified"
+    fig.update_layout(**layout)
+
+    delay_range = _padded_range(pd.concat([daily_agg["rolling_7d_delay"], daily_agg["rolling_30d_delay"]]))
+    fig.update_yaxes(
+        title_text="Avg Delay (min)",
+        secondary_y=False,
+        automargin=True,
+        gridcolor=GRID_COLOR,
+        griddash="dot",
+        range=delay_range,
+    )
+    otif_range = _padded_range(
+        [*daily_agg["otif_smooth"].dropna().tolist(), OTIF_TARGET_PCT], min_pad=1.0, cap=100.0
+    )
+    fig.update_yaxes(
+        title_text="OTIF (%)", secondary_y=True, automargin=True, showgrid=False, range=otif_range
+    )
+    return fig
+
+
+def _build_top_routes_figure(routes: pd.DataFrame) -> go.Figure:
+    top = routes.sort_values("detention_cost_usd", ascending=False).head(TOP_N_ROUTES).iloc[::-1]
+    max_cost = float(top["detention_cost_usd"].max()) if not top.empty else 100.0
+    fig = go.Figure(
+        go.Bar(
+            x=top["detention_cost_usd"],
+            y=top["route_id"],
+            orientation="h",
+            marker={"color": ACCENT["rose"], "opacity": 0.88, "line": {"width": 0}},
+            text=[f"${v / 1e3:,.1f}K" for v in top["detention_cost_usd"]],
+            textposition="outside",
+            cliponaxis=False,
+            customdata=np.column_stack(
+                [top["region"], top["avg_delay_min"], top["p90_delay_min"], top["otif_pct"]]
+            ),
+            hovertemplate=(
+                "<b>%{y}</b> (%{customdata[0]} Region)<br>"
+                "Detention Cost: <b>$%{x:,.0f}</b><br>"
+                "Avg Delay: %{customdata[1]:.2f} min | P90: %{customdata[2]:.2f} min<br>"
+                "OTIF Rate: %{customdata[3]:.2f}%<extra></extra>"
+            ),
+        )
+    )
+    return _style_hbar(fig, f"Top {TOP_N_ROUTES} Highest Detention Cost Routes", "Detention Cost (USD)", max_cost, 365)
+
+
+def _build_burn_figure(daily: pd.DataFrame, region: str) -> go.Figure:
+    fig = go.Figure()
+    for reg_name, grp in daily.sort_values("event_date").groupby("region"):
+        fig.add_trace(
+            go.Scatter(
+                x=grp["event_date"],
+                y=grp["cum_detention_usd"] / 1e6,
+                name=str(reg_name),
+                mode="lines",
+                line={"width": 2.0, "color": REGION_COLORS.get(str(reg_name), ACCENT["slate"]), "shape": "spline"},
+                stackgroup="one" if region == "ALL" else None,
+                hovertemplate=f"{reg_name}: $%{{y:.2f}}M<extra></extra>",
+            )
+        )
+    layout = _plotly_layout("Cumulative Detention Cost Burn ($M)", height=458)
+    layout["hovermode"] = "x unified"
+    fig.update_layout(**layout)
+    fig.update_yaxes(title_text="Cumulative Detention ($M)")
+    return fig
+
+
 def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int) -> None:
-    daily = _filter_daily(store.bundle.daily_kpis, region, horizon_days)
-    routes = store.bundle.route_kpis if region == "ALL" else store.bundle.route_kpis[store.bundle.route_kpis["region"] == region]
-    wh = store.bundle.warehouse_inventory if region == "ALL" else store.bundle.warehouse_inventory[store.bundle.warehouse_inventory["region"] == region]
+    bundle = store.bundle
+    daily = _filter_daily(bundle.daily_kpis, region, horizon_days)
+    routes = _scope(bundle.route_kpis, region)
+    all_hubs = _assign_accurate_hub_coords(bundle.warehouse_inventory)
+    hubs = _scope(all_hubs, region)
+
+    if daily.empty:
+        st.info("No daily KPI records are available for this scope and reporting window.")
 
     daily_agg = (
         daily.groupby("event_date", as_index=False)
@@ -614,129 +859,30 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
     daily_agg["otif_smooth"] = daily_agg["otif_pct"].rolling(7, min_periods=1).mean()
 
     col_left, col_right = st.columns([7, 5], gap="medium")
-
     with col_left, st.container(border=True):
-        fig_trend = make_subplots(specs=[[{"secondary_y": True}]])
-        fig_trend.add_trace(
-            go.Scatter(
-                x=daily_agg["event_date"],
-                y=daily_agg["rolling_7d_delay"],
-                name="7-Day Avg Delay",
-                line={"color": ACCENT["sky"], "width": 2.4, "shape": "spline"},
-                hovertemplate="7-Day Avg Delay: %{y:.2f} min<extra></extra>",
-            ),
-            secondary_y=False,
-        )
-        fig_trend.add_trace(
-            go.Scatter(
-                x=daily_agg["event_date"],
-                y=daily_agg["rolling_30d_delay"],
-                name="30-Day Baseline",
-                line={"color": ACCENT["amber"], "width": 2.0, "dash": "dash", "shape": "spline"},
-                hovertemplate="30-Day Baseline: %{y:.2f} min<extra></extra>",
-            ),
-            secondary_y=False,
-        )
-        fig_trend.add_trace(
-            go.Scatter(
-                x=daily_agg["event_date"],
-                y=daily_agg["otif_smooth"],
-                name="7-Day OTIF %",
-                line={"color": ACCENT["emerald"], "width": 2.2, "shape": "spline"},
-                hovertemplate="OTIF (7d Avg): %{y:.2f}%<extra></extra>",
-            ),
-            secondary_y=True,
-        )
-        layout_t = _plotly_layout("Delivery Delay Trend vs. On-Time In-Full (OTIF %)", height=365)
-        layout_t["hovermode"] = "x unified"
-        fig_trend.update_layout(**layout_t)
-        d_min = float(daily_agg["rolling_7d_delay"].min()) if not daily_agg.empty else 14.0
-        d_max = float(daily_agg["rolling_7d_delay"].max()) if not daily_agg.empty else 16.0
-        fig_trend.update_yaxes(
-            title_text="Avg Delay (min)",
-            secondary_y=False,
-            automargin=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
-            range=[max(0.0, d_min - 0.6), d_max + 0.6],
-        )
-        fig_trend.update_yaxes(title_text="OTIF (%)", secondary_y=True, automargin=True, showgrid=False)
-        st.plotly_chart(fig_trend, **STRETCH, theme="streamlit", config=CHART_CONFIG)
-
+        st.plotly_chart(_build_trend_figure(daily_agg), **STRETCH, theme="streamlit", config=CHART_CONFIG)
     with col_right, st.container(border=True):
-        top_routes = routes.sort_values("detention_cost_usd", ascending=False).head(10).iloc[::-1]
-        max_cost = max(float(top_routes["detention_cost_usd"].max()), 1.0) if not top_routes.empty else 100.0
-        fig_routes = go.Figure(
-            go.Bar(
-                x=top_routes["detention_cost_usd"],
-                y=top_routes["route_id"],
-                orientation="h",
-                marker={"color": ACCENT["rose"], "opacity": 0.88, "line": {"width": 0}},
-                text=[f"${v / 1e3:,.1f}K" for v in top_routes["detention_cost_usd"]],
-                textposition="outside",
-                cliponaxis=False,
-                customdata=np.column_stack(
-                    [top_routes["region"], top_routes["avg_delay_min"], top_routes["p90_delay_min"], top_routes["otif_pct"]]
-                ),
-                hovertemplate=(
-                    "<b>%{y}</b> (%{customdata[0]} Region)<br>"
-                    "Detention Cost: <b>$%{x:,.0f}</b><br>"
-                    "Avg Delay: %{customdata[1]:.2f} min | P90: %{customdata[2]:.2f} min<br>"
-                    "OTIF Rate: %{customdata[3]:.2f}%<extra></extra>"
-                ),
-            )
-        )
-        layout_r = _plotly_layout("Top 10 Highest Detention Cost Routes", height=365, show_legend=False)
-        layout_r["margin"]["r"] = 48
-        fig_routes.update_layout(**layout_r)
-        fig_routes.update_xaxes(
-            title_text="Detention Cost (USD)",
-            range=[0, max_cost * 1.24],
-            showgrid=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
-        )
-        fig_routes.update_yaxes(showgrid=False)
-        st.plotly_chart(fig_routes, **STRETCH, theme="streamlit", config=CHART_CONFIG)
+        st.plotly_chart(_build_top_routes_figure(routes), **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     map_col, burn_col = st.columns([7, 5], gap="medium")
-
     with map_col, st.container(border=True):
-        show_corridors = st.toggle("Overlay Top 5 High-Cost Shipping Corridors", value=False)
-        fig_map = _build_network_map(wh, routes, region=region, show_corridors=show_corridors)
+        show_corridors = st.toggle(
+            f"Overlay Top {TOP_N_CORRIDORS} High-Cost Shipping Corridors", value=False, key="overlay_corridors"
+        )
+        fig_map = _build_network_map(hubs, all_hubs, routes, region=region, show_corridors=show_corridors)
         st.plotly_chart(
             fig_map,
             **STRETCH,
             theme="streamlit",
             config={"scrollZoom": True, "displayModeBar": False, "responsive": True},
         )
-
     with burn_col, st.container(border=True):
-        fig_det = go.Figure()
-        palette = [ACCENT["sky"], ACCENT["indigo"], ACCENT["amber"], ACCENT["rose"], ACCENT["emerald"]]
-        for idx, (reg_name, grp) in enumerate(daily.sort_values("event_date").groupby("region")):
-            fig_det.add_trace(
-                go.Scatter(
-                    x=grp["event_date"],
-                    y=grp["cum_detention_usd"] / 1e6,
-                    name=str(reg_name),
-                    mode="lines",
-                    line={"width": 2.0, "color": palette[idx % len(palette)], "shape": "spline"},
-                    stackgroup="one" if region == "ALL" else None,
-                    hovertemplate=f"{reg_name}: $%{{y:.2f}}M<extra></extra>",
-                )
-            )
-        layout_d = _plotly_layout("Cumulative Detention Cost Burn ($M)", height=458)
-        layout_d["hovermode"] = "x unified"
-        fig_det.update_layout(**layout_d)
-        fig_det.update_yaxes(title_text="Cumulative Detention ($M)")
-        st.plotly_chart(fig_det, **STRETCH, theme="streamlit", config=CHART_CONFIG)
+        st.plotly_chart(_build_burn_figure(daily, region), **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     if region == "ALL":
-        reg_df = pd.DataFrame(store.get_regional_summary())
         st.markdown("<div class='ls-section-title'>Regional Performance Scorecard</div>", unsafe_allow_html=True)
         st.dataframe(
-            reg_df,
+            pd.DataFrame(store.get_regional_summary()),
             **STRETCH,
             hide_index=True,
             column_config={
@@ -753,10 +899,10 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
         )
 
     st.markdown("<div class='ls-section-title'>Route Performance Breakdown</div>", unsafe_allow_html=True)
-    hub_cities = _assign_accurate_hub_coords(store.bundle.warehouse_inventory).set_index("warehouse_id")["hub_city"].to_dict()
+    hub_cities = all_hubs.set_index("warehouse_id")["hub_city"].to_dict()
     display_routes = routes.sort_values("detention_cost_usd", ascending=False).copy()
-    display_routes["origin_hub"] = display_routes["origin_warehouse_id"].map(lambda w: f"{w} ({hub_cities.get(w, '')})")
-    display_routes["dest_hub"] = display_routes["dest_warehouse_id"].map(lambda w: f"{w} ({hub_cities.get(w, '')})")
+    for src, dst in (("origin_warehouse_id", "origin_hub"), ("dest_warehouse_id", "dest_hub")):
+        display_routes[dst] = display_routes[src].map(lambda w: f"{w} ({hub_cities.get(w, 'Unknown')})")
     st.dataframe(
         display_routes[
             [
@@ -792,9 +938,12 @@ def render_overview_tab(store: AppwriteGoldStore, region: str, horizon_days: int
     )
 
 
+# --------------------------------------------------------------------------------------
+# Tab 2: Delivery risk
+# --------------------------------------------------------------------------------------
 def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
     ml_metrics = store.bundle.model_metrics.get("ml_delay_risk", {})
-    df = store.bundle.delay_risk_shap if region == "ALL" else store.bundle.delay_risk_shap[store.bundle.delay_risk_shap["region"] == region]
+    df = _scope(store.bundle.delay_risk_shap, region)
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Delay Model Accuracy (AUC)", f"{ml_metrics.get('lgbm_roc_auc', 0):.3f}")
@@ -814,13 +963,12 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
         filtered = filtered[filtered["weather"] == weather]
     if carrier != "ALL":
         filtered = filtered[filtered["carrier"] == carrier]
+    filtered = filtered.sort_values("late_prob", ascending=False)
 
     left, right = st.columns([5, 7], gap="medium")
 
     with left, st.container(border=True):
-        shap_imp = ml_metrics.get("global_shap_importance", {})
-        items = list(shap_imp.items())[::-1]
-        max_imp = max((v for _, v in items), default=1.0)
+        items = list(ml_metrics.get("global_shap_importance", {}).items())[::-1]
         fig_drivers = go.Figure(
             go.Bar(
                 x=[v for _, v in items],
@@ -837,28 +985,24 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
                 hovertemplate="<b>%{y}</b><br>Avg Delay Impact: %{x:.2f} min<extra></extra>",
             )
         )
-        layout_drv = _plotly_layout("Primary Drivers of Delivery Delays", height=370, show_legend=False)
-        layout_drv["margin"]["r"] = 48
-        fig_drivers.update_layout(**layout_drv)
-        fig_drivers.update_xaxes(
-            title_text="Average Delay Impact (min)",
-            range=[0, max_imp * 1.24],
-            showgrid=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
+        _style_hbar(
+            fig_drivers,
+            "Primary Drivers of Delivery Delays",
+            "Average Delay Impact (min)",
+            max((v for _, v in items), default=1.0),
+            370,
         )
-        fig_drivers.update_yaxes(showgrid=False)
         st.plotly_chart(fig_drivers, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with right, st.container(border=True):
+        scatter_cls = go.Scattergl if len(filtered) > WEBGL_SCATTER_THRESHOLD else go.Scatter
         fig_quad = go.Figure()
         for tier_name, color in (("Critical", ACCENT["rose"]), ("High", ACCENT["amber"]), ("Moderate", ACCENT["emerald"])):
             sub = filtered[filtered["risk_tier"] == tier_name]
             if sub.empty:
                 continue
-            drivers_clean = sub["top_shap_driver"].map(_clean_feature_name)
             fig_quad.add_trace(
-                go.Scatter(
+                scatter_cls(
                     x=sub["late_prob"] * 100.0,
                     y=sub["anomaly_score"],
                     mode="markers",
@@ -871,7 +1015,7 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
                             sub["carrier"],
                             sub["weather"],
                             sub["detention_cost_usd"],
-                            drivers_clean,
+                            sub["top_shap_driver"].map(_clean_feature_name),
                         ]
                     ),
                     hovertemplate=(
@@ -883,14 +1027,22 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
                     ),
                 )
             )
-        fig_quad.add_vline(x=75.0, line_dash="dot", line_color=ACCENT["rose"], opacity=0.65)
+        fig_quad.add_vline(
+            x=LATE_RISK_THRESHOLD_PCT,
+            line_dash="dot",
+            line_color=ACCENT["rose"],
+            opacity=0.65,
+            annotation_text=f"{LATE_RISK_THRESHOLD_PCT:.0f}% escalation line",
+            annotation_position="top left",
+            annotation_font_size=10,
+        )
         fig_quad.update_layout(
-            **_plotly_layout(f"Late Risk vs. Unusual Route Behavior ({len(filtered)} shipments)", height=370)
+            **_plotly_layout(f"Late Risk vs. Unusual Route Behavior ({len(filtered):,} shipments)", height=370)
         )
         fig_quad.update_xaxes(
             title_text="Predicted Late Delivery Probability (%)",
             showgrid=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
+            gridcolor=GRID_COLOR,
             griddash="dot",
         )
         fig_quad.update_yaxes(title_text="Route / GPS Anomaly Score")
@@ -899,14 +1051,16 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
     b_left, b_right = st.columns([4, 8], gap="medium")
 
     with b_left, st.container(border=True):
+        fig_w = go.Figure()
+        max_w = 10.0
         if not filtered.empty:
             w_grp = (
                 filtered.groupby("weather", as_index=False)
                 .agg(avg_pred_delay=("pred_delay_min", "mean"))
                 .sort_values("avg_pred_delay", ascending=True)
             )
-            max_w = max(float(w_grp["avg_pred_delay"].max()), 1.0)
-            fig_w = go.Figure(
+            max_w = float(w_grp["avg_pred_delay"].max())
+            fig_w.add_trace(
                 go.Bar(
                     x=w_grp["avg_pred_delay"].round(1),
                     y=w_grp["weather"],
@@ -915,26 +1069,15 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
                     text=[f"{v:.1f}m" for v in w_grp["avg_pred_delay"]],
                     textposition="outside",
                     cliponaxis=False,
+                    hovertemplate="<b>%{y}</b><br>Predicted Delay: %{x:.1f} min<extra></extra>",
                 )
             )
-        else:
-            max_w = 10.0
-            fig_w = go.Figure()
-        layout_w = _plotly_layout("Expected Delay by Weather", height=320, show_legend=False)
-        layout_w["margin"]["r"] = 44
-        fig_w.update_layout(**layout_w)
-        fig_w.update_xaxes(
-            title_text="Predicted Delay (min)",
-            range=[0, max_w * 1.24],
-            showgrid=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
-        )
-        fig_w.update_yaxes(showgrid=False)
+        _style_hbar(fig_w, "Expected Delay by Weather", "Predicted Delay (min)", max_w, 320)
         st.plotly_chart(fig_w, **STRETCH, theme="streamlit", config=CHART_CONFIG)
 
     with b_right, st.container(border=True):
         st.markdown("<div class='ls-section-title'>Priority Intervention Queue</div>", unsafe_allow_html=True)
+        st.caption(f"Highest late-delivery risk first (top {QUEUE_ROWS}).")
         q_df = filtered[
             [
                 "shipment_id",
@@ -947,11 +1090,11 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
                 "risk_tier",
                 "top_shap_driver",
             ]
-        ].copy()
+        ].head(QUEUE_ROWS).copy()
         q_df["late_prob"] = (q_df["late_prob"] * 100.0).round(1)
         q_df["top_shap_driver"] = q_df["top_shap_driver"].map(_clean_feature_name)
         st.dataframe(
-            q_df.head(80),
+            q_df,
             **STRETCH,
             hide_index=True,
             height=280,
@@ -969,187 +1112,219 @@ def render_risk_tab(store: AppwriteGoldStore, region: str) -> None:
         )
 
 
+# --------------------------------------------------------------------------------------
+# Tab 3: Demand & reorder planner
+# --------------------------------------------------------------------------------------
+def _simulate_reorder(
+    wh: pd.DataFrame, z_score: float, lead_shock_days: float, demand_shock_pct: float
+) -> pd.DataFrame:
+    """Recompute safety stock / reorder points under a service level and shock scenario."""
+    sim = wh.copy()
+    mult = 1.0 + demand_shock_pct / 100.0
+    demand = (sim["avg_demand_30d"] * mult).round(1)
+    std = sim["std_demand_30d"] * mult
+    lead = (sim["avg_lead_time_days"] + lead_shock_days).clip(lower=0.0)
+
+    safety = (z_score * std * np.sqrt(lead)).round(0)
+    reorder_point = (demand * lead + safety).round(0)
+
+    sim["sim_safety_stock"] = safety
+    sim["sim_reorder_point"] = reorder_point
+    sim["reorder_qty_needed"] = (reorder_point - sim["on_hand_units"]).clip(lower=0.0).round(0)
+    sim["sim_days_of_cover"] = sim["on_hand_units"] / demand.replace(0, np.nan)
+    sim["below_rop"] = sim["on_hand_units"] < reorder_point
+    sim["status"] = np.where(sim["below_rop"], "Reorder Now", "Healthy")
+    return sim
+
+
+def _render_forecast_panel(store: AppwriteGoldStore, sel_wh: str, city: str) -> None:
+    sub = store.bundle.demand_forecasts
+    sub = sub[sub["warehouse_id"] == sel_wh].sort_values("forecast_date")
+    tft = sub[sub["model_name"] == "PyTorch_TFT"]
+    lgbm = sub[sub["model_name"] == "LightGBM"]
+    sma = sub[sub["model_name"] == "SMA_7D"]
+
+    if not lgbm.empty and not tft.empty:
+        actual_sum = float(lgbm["actual_units"].sum())
+        wmape = (
+            float(np.abs(lgbm["actual_units"] - lgbm["p50_pred"]).sum() / actual_sum * 100.0)
+            if actual_sum > 0
+            else 0.0
+        )
+        coverage = float(
+            ((tft["actual_units"] >= tft["p10_pred"]) & (tft["actual_units"] <= tft["p90_pred"])).mean() * 100.0
+        )
+        b1, b2, b3 = st.columns(3)
+        b1.metric("14-Day Expected Demand", f"{float(lgbm['p50_pred'].sum()):,.0f} units")
+        b2.metric("ML Forecast Error", f"{wmape:.1f}%")
+        b3.metric("80% Range Reliability", f"{coverage:.0f}%")
+
+    fig = go.Figure()
+    if not tft.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=pd.concat([tft["forecast_date"], tft["forecast_date"][::-1]]),
+                y=pd.concat([tft["p90_pred"], tft["p10_pred"][::-1]]),
+                fill="toself",
+                fillcolor=ACCENT["band"],
+                line={"color": "rgba(0,0,0,0)", "shape": "spline"},
+                name="80% Expected Range",
+                hoverinfo="skip",
+            )
+        )
+        fig.add_trace(
+            go.Scatter(
+                x=tft["forecast_date"],
+                y=tft["p50_pred"],
+                name="Deep Learning Range",
+                line={"color": ACCENT["sky"], "width": 2.2, "shape": "spline"},
+            )
+        )
+    if not lgbm.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=lgbm["forecast_date"],
+                y=lgbm["p50_pred"],
+                name="ML Demand Model",
+                line={"color": ACCENT["indigo"], "width": 2.4, "shape": "spline"},
+            )
+        )
+    if not sma.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=sma["forecast_date"],
+                y=sma["p50_pred"],
+                name="7-Day Baseline",
+                line={"color": ACCENT["slate"], "width": 1.6, "dash": "dot"},
+            )
+        )
+    # Actuals are identical across models; take them from whichever series exists.
+    actual_src = next((d for d in (sma, lgbm, tft) if not d.empty), None)
+    if actual_src is not None:
+        fig.add_trace(
+            go.Scatter(
+                x=actual_src["forecast_date"],
+                y=actual_src["actual_units"],
+                name="Actual Demand",
+                mode="lines+markers",
+                line={"color": ACCENT["emerald"], "width": 2.4, "shape": "spline"},
+                marker={"size": 6},
+            )
+        )
+    else:
+        st.info("No forecast data is available for this warehouse.")
+
+    layout = _plotly_layout(f"14-Day Daily Demand Forecast - {sel_wh} ({city})", height=340)
+    layout["hovermode"] = "x unified"
+    fig.update_layout(**layout)
+    fig.update_yaxes(title_text="Daily Units")
+    st.plotly_chart(fig, **STRETCH, theme="streamlit", config=CHART_CONFIG)
+
+
+def _render_model_benchmark(store: AppwriteGoldStore) -> None:
+    dl_models = store.bundle.model_metrics.get("dl_demand_forecast", {}).get("models", {})
+    n_forecast_wh = int(store.bundle.demand_forecasts["warehouse_id"].nunique())
+    names = [_clean_model_name(m) for m in dl_models]
+    wmape = [dl_models[m].get("wmape_pct", 0.0) for m in dl_models]
+    coverage = [dl_models[m].get("coverage_80_pct", 0.0) for m in dl_models]
+
+    fig = go.Figure(
+        [
+            go.Bar(
+                name="Error (WMAPE %)",
+                x=names,
+                y=wmape,
+                marker={"color": ACCENT["sky"], "line": {"width": 0}},
+                text=[f"{v:.1f}%" for v in wmape],
+                textposition="outside",
+                cliponaxis=False,
+            ),
+            go.Bar(
+                name="Range Reliability (%)",
+                x=names,
+                y=coverage,
+                marker={"color": ACCENT["emerald"], "line": {"width": 0}},
+                text=[f"{v:.1f}%" for v in coverage],
+                textposition="outside",
+                cliponaxis=False,
+            ),
+        ]
+    )
+    fig.update_layout(
+        **_plotly_layout(f"Forecast Accuracy Across {n_forecast_wh} Warehouses", height=320),
+        barmode="group",
+    )
+    fig.update_yaxes(range=[0, max([*wmape, *coverage, 10.0]) * 1.24])
+    st.plotly_chart(fig, **STRETCH, theme="streamlit", config=CHART_CONFIG)
+
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Forecast Method": names,
+                "Error (WMAPE %)": wmape,
+                "Avg Error (Units)": [dl_models[m].get("mae_units", 0.0) for m in dl_models],
+                "Range Reliability (%)": coverage,
+            }
+        ),
+        **STRETCH,
+        hide_index=True,
+    )
+
+
 def render_planner_tab(store: AppwriteGoldStore, region: str) -> None:
-    wh_df = store.bundle.warehouse_inventory if region == "ALL" else store.bundle.warehouse_inventory[store.bundle.warehouse_inventory["region"] == region]
+    wh_df = _scope(store.bundle.warehouse_inventory, region)
+    if wh_df.empty:
+        st.info("No warehouses are available for this region.")
+        return
+
     wh_with_city = _assign_accurate_hub_coords(wh_df)
     city_map = wh_with_city.set_index("warehouse_id")["hub_city"].to_dict()
     wh_list = sorted(wh_df["warehouse_id"].unique().tolist())
 
     top_left, top_right = st.columns([7, 5], gap="medium")
-
     with top_left, st.container(border=True):
         sel_wh = st.selectbox(
             "Select Warehouse for 14-Day Demand Outlook",
             wh_list,
             format_func=lambda w: f"{w} - {city_map.get(w, '')}",
         )
-        fc = store.bundle.demand_forecasts
-        sub = fc[fc["warehouse_id"] == sel_wh].sort_values("forecast_date")
-        tft = sub[sub["model_name"] == "PyTorch_TFT"]
-        lgbm = sub[sub["model_name"] == "LightGBM"]
-        sma = sub[sub["model_name"] == "SMA_7D"]
-
-        if not lgbm.empty and not tft.empty:
-            total_14d = float(lgbm["p50_pred"].sum())
-            actual_sum = float(lgbm["actual_units"].sum())
-            wh_wmape = (
-                float(np.abs(lgbm["actual_units"] - lgbm["p50_pred"]).sum() / actual_sum * 100.0)
-                if actual_sum > 0
-                else 0.0
-            )
-            wh_cov = float(((tft["actual_units"] >= tft["p10_pred"]) & (tft["actual_units"] <= tft["p90_pred"])).mean() * 100.0)
-            b1, b2, b3 = st.columns(3)
-            b1.metric("14-Day Expected Demand", f"{total_14d:,.0f} units")
-            b2.metric("ML Forecast Error", f"{wh_wmape:.1f}%")
-            b3.metric("80% Range Reliability", f"{wh_cov:.0f}%")
-
-        fig_fc = go.Figure()
-        if not tft.empty:
-            fig_fc.add_trace(
-                go.Scatter(
-                    x=pd.concat([tft["forecast_date"], tft["forecast_date"][::-1]]),
-                    y=pd.concat([tft["p90_pred"], tft["p10_pred"][::-1]]),
-                    fill="toself",
-                    fillcolor=ACCENT["band"],
-                    line={"color": "rgba(0,0,0,0)", "shape": "spline"},
-                    name="80% Expected Range",
-                    hoverinfo="skip",
-                )
-            )
-            fig_fc.add_trace(
-                go.Scatter(
-                    x=tft["forecast_date"],
-                    y=tft["p50_pred"],
-                    name="Deep Learning Range",
-                    line={"color": ACCENT["sky"], "width": 2.2, "shape": "spline"},
-                )
-            )
-        if not lgbm.empty:
-            fig_fc.add_trace(
-                go.Scatter(
-                    x=lgbm["forecast_date"],
-                    y=lgbm["p50_pred"],
-                    name="ML Demand Model",
-                    line={"color": ACCENT["indigo"], "width": 2.4, "shape": "spline"},
-                )
-            )
-        if not sma.empty:
-            fig_fc.add_trace(
-                go.Scatter(
-                    x=sma["forecast_date"],
-                    y=sma["p50_pred"],
-                    name="7-Day Baseline",
-                    line={"color": ACCENT["slate"], "width": 1.6, "dash": "dot"},
-                )
-            )
-            fig_fc.add_trace(
-                go.Scatter(
-                    x=sma["forecast_date"],
-                    y=sma["actual_units"],
-                    name="Actual Demand",
-                    mode="lines+markers",
-                    line={"color": ACCENT["emerald"], "width": 2.4, "shape": "spline"},
-                    marker={"size": 6},
-                )
-            )
-        layout_fc = _plotly_layout(f"14-Day Daily Demand Forecast - {sel_wh} ({city_map.get(sel_wh, '')})", height=340)
-        layout_fc["hovermode"] = "x unified"
-        fig_fc.update_layout(**layout_fc)
-        fig_fc.update_yaxes(title_text="Daily Units")
-        st.plotly_chart(fig_fc, **STRETCH, theme="streamlit", config=CHART_CONFIG)
-
+        _render_forecast_panel(store, sel_wh, city_map.get(sel_wh, ""))
     with top_right, st.container(border=True):
-        dl_models = store.bundle.model_metrics.get("dl_demand_forecast", {}).get("models", {})
-        n_forecast_wh = int(store.bundle.demand_forecasts["warehouse_id"].nunique())
-        clean_names = [_clean_model_name(m) for m in dl_models]
-        max_val = max(
-            [dl_models[m].get("coverage_80_pct", 0.0) for m in dl_models]
-            + [dl_models[m].get("wmape_pct", 0.0) for m in dl_models]
-            + [10.0]
-        )
-        fig_bench = go.Figure(
-            [
-                go.Bar(
-                    name="Error (WMAPE %)",
-                    x=clean_names,
-                    y=[dl_models[m].get("wmape_pct", 0.0) for m in dl_models],
-                    marker={"color": ACCENT["sky"], "line": {"width": 0}},
-                    text=[f"{dl_models[m].get('wmape_pct', 0.0):.1f}%" for m in dl_models],
-                    textposition="outside",
-                    cliponaxis=False,
-                ),
-                go.Bar(
-                    name="Range Reliability (%)",
-                    x=clean_names,
-                    y=[dl_models[m].get("coverage_80_pct", 0.0) for m in dl_models],
-                    marker={"color": ACCENT["emerald"], "line": {"width": 0}},
-                    text=[f"{dl_models[m].get('coverage_80_pct', 0.0):.1f}%" for m in dl_models],
-                    textposition="outside",
-                    cliponaxis=False,
-                ),
-            ]
-        )
-        fig_bench.update_layout(
-            **_plotly_layout(f"Forecast Accuracy Across {n_forecast_wh} Warehouses", height=320),
-            barmode="group",
-        )
-        fig_bench.update_yaxes(range=[0, max_val * 1.24])
-        st.plotly_chart(fig_bench, **STRETCH, theme="streamlit", config=CHART_CONFIG)
-
-        score_df = pd.DataFrame(
-            [
-                {
-                    "Forecast Method": _clean_model_name(m),
-                    "Error (WMAPE %)": dl_models[m].get("wmape_pct", 0.0),
-                    "Avg Error (Units)": dl_models[m].get("mae_units", 0.0),
-                    "Range Reliability (%)": dl_models[m].get("coverage_80_pct", 0.0),
-                }
-                for m in dl_models
-            ]
-        )
-        st.dataframe(score_df, **STRETCH, hide_index=True)
+        _render_model_benchmark(store)
 
     st.divider()
     st.markdown("<div class='ls-section-title'>Interactive Safety Stock & Reorder Planner</div>", unsafe_allow_html=True)
 
     s1, s2, s3 = st.columns(3)
-    service_map = {
-        "90% Service Level": 1.28,
-        "95% Service Level (Standard)": 1.645,
-        "97.5% Service Level": 1.96,
-        "99% Service Level (Critical)": 2.33,
-    }
-    sel_service = s1.select_slider("Target Stock Availability", options=list(service_map.keys()), value="95% Service Level (Standard)")
+    sel_service = s1.select_slider(
+        "Target Stock Availability", options=list(SERVICE_LEVELS.keys()), value=DEFAULT_SERVICE_LEVEL
+    )
     lead_shock = s2.slider("Supplier Delay Shock (+Days)", min_value=0.0, max_value=5.0, value=0.0, step=0.5)
     demand_shock = s3.slider("Demand Surge Scenario (%)", min_value=-10, max_value=35, value=0, step=5)
 
-    z_score = service_map[sel_service]
-    mult = 1.0 + demand_shock / 100.0
-    sim_wh = wh_with_city.copy()
-    sim_demand = (sim_wh["avg_demand_30d"] * mult).round(1)
-    sim_std = sim_wh["std_demand_30d"] * mult
-    sim_lead = sim_wh["avg_lead_time_days"] + lead_shock
-    sim_ss = (z_score * sim_std * sim_lead.apply(math.sqrt)).round(0)
-    sim_rop = (sim_demand * sim_lead + sim_ss).round(0)
-    sim_risk = sim_wh["on_hand_units"] < sim_rop
-    reorder_qty = (sim_rop - sim_wh["on_hand_units"]).clip(lower=0.0).round(0)
+    sim = _simulate_reorder(wh_with_city, SERVICE_LEVELS[sel_service], lead_shock, demand_shock)
 
-    base_risk = int(sim_wh["stockout_risk"].sum())
-    new_risk = int(sim_risk.sum())
-    delta_ss = float((sim_ss - sim_wh["safety_stock"]).sum())
+    base_risk = int(sim["stockout_risk"].sum())
+    new_risk = int(sim["below_rop"].sum())
+    delta_ss = float((sim["sim_safety_stock"] - sim["safety_stock"]).sum())
     cost_delta = delta_ss * HOLDING_COST_PER_UNIT_USD
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("Warehouses Below Reorder Point", f"{new_risk} / {len(sim_wh)}", delta=f"{new_risk - base_risk:+d} vs current", delta_color="inverse")
-    m2.metric("Additional Safety Buffer Needed", f"{delta_ss:+,.0f} units", delta=f"${cost_delta:+,.0f}/mo holding est.", delta_color="off")
-    m3.metric("Immediate Replenishment Order", f"{float(reorder_qty.sum()):,.0f} units")
+    m1.metric(
+        "Warehouses Below Reorder Point",
+        f"{new_risk} / {len(sim)}",
+        delta=f"{new_risk - base_risk:+d} vs current",
+        delta_color="inverse",
+    )
+    m2.metric(
+        "Additional Safety Buffer Needed",
+        f"{delta_ss:+,.0f} units",
+        delta=f"${cost_delta:+,.0f}/mo holding est.",
+        delta_color="off",
+    )
+    m3.metric("Immediate Replenishment Order", f"{float(sim['reorder_qty_needed'].sum()):,.0f} units")
 
-    sim_wh["sim_safety_stock"] = sim_ss
-    sim_wh["sim_reorder_point"] = sim_rop
-    sim_wh["reorder_qty_needed"] = reorder_qty
-    sim_wh["status"] = sim_risk.map({True: "Reorder Now", False: "Healthy"})
-
-    plan_view = sim_wh.sort_values(["reorder_qty_needed", "days_of_cover"], ascending=[False, True])[
+    plan_view = sim.sort_values(["reorder_qty_needed", "sim_days_of_cover"], ascending=[False, True])[
         [
             "warehouse_id",
             "hub_city",
@@ -1159,7 +1334,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str) -> None:
             "sim_safety_stock",
             "sim_reorder_point",
             "reorder_qty_needed",
-            "days_of_cover",
+            "sim_days_of_cover",
             "status",
         ]
     ]
@@ -1177,7 +1352,7 @@ def render_planner_tab(store: AppwriteGoldStore, region: str) -> None:
             "sim_safety_stock": st.column_config.NumberColumn("Target Safety Stock", format="%.0f"),
             "sim_reorder_point": st.column_config.NumberColumn("Target Reorder Point", format="%.0f"),
             "reorder_qty_needed": st.column_config.NumberColumn("Suggested Order Qty", format="%.0f"),
-            "days_of_cover": st.column_config.NumberColumn("Days Cover", format="%.1f"),
+            "sim_days_of_cover": st.column_config.NumberColumn("Days Cover (Scenario)", format="%.1f"),
             "status": st.column_config.TextColumn("Inventory Status"),
         },
     )
@@ -1189,11 +1364,30 @@ def render_planner_tab(store: AppwriteGoldStore, region: str) -> None:
     )
 
 
+# --------------------------------------------------------------------------------------
+# Tab 4: AI operations advisor
+# --------------------------------------------------------------------------------------
+def _advisor_history(messages: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Trim chat state to what the model needs: role/content only, no failed turns, bounded length."""
+    clean: list[dict[str, str]] = []
+    for idx, msg in enumerate(messages):
+        if msg.get("error"):
+            continue
+        nxt = messages[idx + 1] if idx + 1 < len(messages) else None
+        if msg["role"] == "user" and nxt is not None and nxt.get("error"):
+            continue  # drop the question whose answer failed
+        clean.append({"role": msg["role"], "content": msg["content"]})
+    return clean[-ADVISOR_HISTORY_LIMIT:]
+
+
+def _brief_card(title: str, color: str, items: list[str]) -> str:
+    bullets = "".join(f"<li>{html.escape(str(item))}</li>" for item in items)
+    return f"<div class='ls-brief-card'><b style='color:{color};'>{html.escape(title)}</b><ul>{bullets}</ul></div>"
+
+
 def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str) -> None:
-    if "advisor_messages" not in st.session_state:
-        st.session_state["advisor_messages"] = []
-    if "latest_brief" not in st.session_state:
-        st.session_state["latest_brief"] = None
+    st.session_state.setdefault("advisor_messages", [])
+    st.session_state.setdefault("latest_brief", None)
 
     chat_col, brief_col = st.columns([7, 5], gap="large")
 
@@ -1224,22 +1418,20 @@ def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str) -> None:
         active_question = selected_prompt or typed
 
         if active_question:
-            prior_history = list(st.session_state["advisor_messages"])
+            history = _advisor_history(st.session_state["advisor_messages"])
             st.session_state["advisor_messages"].append({"role": "user", "content": active_question})
+            is_error = False
             with chat_box:
                 with st.chat_message("user"):
                     st.markdown(_md_safe(active_question))
                 with st.chat_message("assistant"), st.spinner("Analyzing live network data..."):
                     try:
-                        reply = advisor.ask(
-                            active_question,
-                            region=region,
-                            history=prior_history,
-                        )
+                        reply = advisor.ask(active_question, region=region, history=history)
                     except (APIError, RuntimeError, ValueError, OSError) as exc:
                         reply = f"The AI Operations Advisor is temporarily unavailable: {exc}"
+                        is_error = True
                     st.markdown(_md_safe(reply))
-            st.session_state["advisor_messages"].append({"role": "assistant", "content": reply})
+            st.session_state["advisor_messages"].append({"role": "assistant", "content": reply, "error": is_error})
 
     with brief_col:
         st.markdown("<div class='ls-section-title'>Executive Disruption Brief</div>", unsafe_allow_html=True)
@@ -1247,42 +1439,44 @@ def render_advisor_tab(advisor: GeminiSupplyChainCopilot, region: str) -> None:
         if st.button("Generate Daily Briefing", type="primary", **STRETCH):
             with st.spinner("Compiling executive briefing..."):
                 try:
-                    st.session_state["latest_brief"] = advisor.generate_executive_brief(region=region)
+                    st.session_state["latest_brief"] = {
+                        "region": region,
+                        "brief": advisor.generate_executive_brief(region=region),
+                    }
                 except (APIError, RuntimeError, ValueError, OSError) as exc:
                     st.error(f"Could not generate briefing: {exc}")
 
-        brief = st.session_state.get("latest_brief")
-        if brief is not None:
+        saved = st.session_state.get("latest_brief")
+        if saved is not None:
+            brief: ExecutiveBrief = saved["brief"]
+            brief_region: str = saved["region"]
+            brief_scope = "All Regions" if brief_region == "ALL" else f"{brief_region} Region"
+            if brief_region != region:
+                st.warning(f"This briefing was generated for **{brief_scope}**. Regenerate it for the current scope.")
             st.info(_md_safe(brief.headline))
             if getattr(brief, "generated_by", "ai") == "telemetry":
                 st.caption("Built directly from live telemetry (AI engine under temporary high demand).")
+            st.markdown(_brief_card("Top Delay Risks", ACCENT["rose"], brief.top_delay_risks), unsafe_allow_html=True)
             st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{ACCENT['rose']};'>Top Delay Risks</b><ul>"
-                + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.top_delay_risks)
-                + "</ul></div>",
+                _brief_card("Inventory & Restocking Actions", ACCENT["amber"], brief.inventory_actions),
                 unsafe_allow_html=True,
             )
             st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{ACCENT['amber']};'>Inventory & Restocking Actions</b><ul>"
-                + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.inventory_actions)
-                + "</ul></div>",
-                unsafe_allow_html=True,
-            )
-            st.markdown(
-                f"<div class='ls-brief-card'><b style='color:{ACCENT['emerald']};'>Cost-Saving Playbooks</b><ul>"
-                + "".join(f"<li>{html.escape(str(item))}</li>" for item in brief.cost_saving_playbooks)
-                + "</ul></div>",
+                _brief_card("Cost-Saving Playbooks", ACCENT["emerald"], brief.cost_saving_playbooks),
                 unsafe_allow_html=True,
             )
             st.download_button(
                 "Download Briefing (.md)",
-                data=_format_brief_markdown(brief, region).encode("utf-8"),
-                file_name=f"logiscale_brief_{region.lower()}.md",
+                data=_format_brief_markdown(brief, brief_region).encode("utf-8"),
+                file_name=f"logiscale_brief_{brief_region.lower()}.md",
                 mime="text/markdown",
                 **STRETCH,
             )
 
 
+# --------------------------------------------------------------------------------------
+# Tab 5: Data engine & scale
+# --------------------------------------------------------------------------------------
 def render_scale_tab(store: AppwriteGoldStore) -> None:
     eng = pd.DataFrame(store.bundle.engine_benchmark.get("results", []))
     dag = store.bundle.spark_dag_metrics
@@ -1293,50 +1487,23 @@ def render_scale_tab(store: AppwriteGoldStore) -> None:
     with left, st.container(border=True):
         fig_eng = make_subplots(rows=1, cols=2, subplot_titles=("Total Runtime (sec)", "Peak Memory Delta (MB)"))
         if not eng.empty:
-            max_sec = max(float(eng["total_sec"].max()), 1.0)
-            max_ram = max(float(eng["ram_delta_mb"].max()), 10.0)
-            fig_eng.add_trace(
-                go.Bar(
-                    x=eng["engine"],
-                    y=eng["total_sec"],
-                    marker={"color": [ACCENT["rose"], ACCENT["emerald"], ACCENT["sky"]], "line": {"width": 0}},
-                    text=[f"{v:.2f}s" for v in eng["total_sec"]],
-                    textposition="outside",
-                    cliponaxis=False,
-                    showlegend=False,
-                ),
-                row=1,
-                col=1,
-            )
-            fig_eng.add_trace(
-                go.Bar(
-                    x=eng["engine"],
-                    y=eng["ram_delta_mb"],
-                    marker={"color": [ACCENT["rose"], ACCENT["emerald"], ACCENT["sky"]], "line": {"width": 0}},
-                    text=[f"{v:.0f} MB" for v in eng["ram_delta_mb"]],
-                    textposition="outside",
-                    cliponaxis=False,
-                    showlegend=False,
-                ),
-                row=1,
-                col=2,
-            )
-            fig_eng.update_yaxes(
-                range=[0, max_sec * 1.25],
-                automargin=True,
-                gridcolor="rgba(128, 128, 128, 0.16)",
-                griddash="dot",
-                row=1,
-                col=1,
-            )
-            fig_eng.update_yaxes(
-                range=[0, max_ram * 1.25],
-                automargin=True,
-                gridcolor="rgba(128, 128, 128, 0.16)",
-                griddash="dot",
-                row=1,
-                col=2,
-            )
+            palette = [ACCENT["rose"], ACCENT["emerald"], ACCENT["sky"], ACCENT["indigo"], ACCENT["amber"]]
+            colors = [palette[i % len(palette)] for i in range(len(eng))]
+            for col, (field, fmt) in enumerate((("total_sec", "{:.2f}s"), ("ram_delta_mb", "{:.0f} MB")), start=1):
+                fig_eng.add_trace(
+                    go.Bar(
+                        x=eng["engine"],
+                        y=eng[field],
+                        marker={"color": colors, "line": {"width": 0}},
+                        text=[fmt.format(v) for v in eng[field]],
+                        textposition="outside",
+                        cliponaxis=False,
+                        showlegend=False,
+                    ),
+                    row=1,
+                    col=col,
+                )
+                _bar_axis_style(fig_eng, float(eng[field].max()), row=1, col=col)
         fig_eng.update_layout(**_plotly_layout("Data Engine Benchmark (5,000,000 Shipments)", height=365, show_legend=False))
         fig_eng.update_layout(margin={"l": 18, "r": 18, "t": 68, "b": 42})
         st.plotly_chart(fig_eng, **STRETCH, theme="streamlit", config=CHART_CONFIG)
@@ -1358,48 +1525,25 @@ def render_scale_tab(store: AppwriteGoldStore) -> None:
             row=1,
             col=1,
         )
-        fig_dag.add_trace(
-            go.Bar(
-                name="Unoptimized",
-                x=["Heavy Shuffle", "Fast Broadcast"],
-                y=[base.get("sort_merge_joins", 0), base.get("broadcast_joins", 0)],
-                marker={"color": ACCENT["rose"], "line": {"width": 0}},
-                text=[str(base.get("sort_merge_joins", 0)), str(base.get("broadcast_joins", 0))],
-                textposition="outside",
-                cliponaxis=False,
-            ),
-            row=1,
-            col=2,
-        )
-        fig_dag.add_trace(
-            go.Bar(
-                name="Tuned",
-                x=["Heavy Shuffle", "Fast Broadcast"],
-                y=[opt.get("sort_merge_joins", 0), opt.get("broadcast_joins", 0)],
-                marker={"color": ACCENT["emerald"], "line": {"width": 0}},
-                text=[str(opt.get("sort_merge_joins", 0)), str(opt.get("broadcast_joins", 0))],
-                textposition="outside",
-                cliponaxis=False,
-            ),
-            row=1,
-            col=2,
-        )
-        fig_dag.update_yaxes(
-            range=[0, max(b_sec, o_sec, 1.0) * 1.25],
-            automargin=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
-            row=1,
-            col=1,
-        )
-        fig_dag.update_yaxes(
-            range=[0, max(base.get("sort_merge_joins", 0), opt.get("broadcast_joins", 0), 1) * 1.32],
-            automargin=True,
-            gridcolor="rgba(128, 128, 128, 0.16)",
-            griddash="dot",
-            row=1,
-            col=2,
-        )
+        join_counts: list[int] = []
+        for label, plan, color in (("Unoptimized", base, ACCENT["rose"]), ("Tuned", opt, ACCENT["emerald"])):
+            counts = [int(plan.get("sort_merge_joins", 0)), int(plan.get("broadcast_joins", 0))]
+            join_counts.extend(counts)
+            fig_dag.add_trace(
+                go.Bar(
+                    name=label,
+                    x=["Heavy Shuffle", "Fast Broadcast"],
+                    y=counts,
+                    marker={"color": color, "line": {"width": 0}},
+                    text=[str(c) for c in counts],
+                    textposition="outside",
+                    cliponaxis=False,
+                ),
+                row=1,
+                col=2,
+            )
+        _bar_axis_style(fig_dag, max(b_sec, o_sec), row=1, col=1)
+        _bar_axis_style(fig_dag, float(max(join_counts, default=1)) * 1.06, row=1, col=2)
         fig_dag.update_layout(
             **_plotly_layout(
                 f"Distributed Query Optimization ({dag.get('speedup_x', '-')}x Faster)",
@@ -1414,25 +1558,19 @@ def render_scale_tab(store: AppwriteGoldStore) -> None:
     st.divider()
     st.markdown("<div class='ls-section-title'>Enterprise Cloud Scaling Estimator (1x to 100x Volume)</div>", unsafe_allow_html=True)
 
-    tier = st.radio(
-        "Projected Shipment Volume",
-        ["1x Current (5M Shipments)", "10x Regional Growth (50M Shipments)", "100x Enterprise (500M Shipments)"],
-        horizontal=True,
-    )
-    specs = {
-        "1x Current (5M Shipments)": ("70.3 MB compressed", "Single-Node Dev Cluster", "35.4 sec daily batch", "$0 / month", "Current verified benchmark with 100% row parity."),
-        "10x Regional Growth (50M Shipments)": ("~0.70 GB compressed", "1 Driver + 4 Spot Workers (16 GB each)", "~2.1 min daily batch", "$14 - $28 / month", "Single-machine pandas runs out of RAM; adaptive cloud Spark handles skew seamlessly."),
-        "100x Enterprise (500M Shipments)": ("~7.0 GB compressed", "1 Driver + 16 Spot Workers (32 GB each)", "~6.5 min daily batch", "$120 - $210 / month", "Date-partitioned incremental loads keep executive dashboards sub-second."),
-    }
-    vol, cluster, runtime, cost, note = specs[tier]
+    tier = st.radio("Projected Shipment Volume", list(SCALE_TIERS.keys()), horizontal=True)
+    spec = SCALE_TIERS[tier]
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Storage Footprint", vol)
-    c2.metric("Recommended Compute", cluster)
-    c3.metric("Estimated Batch Time", runtime)
-    c4.metric("Estimated Cloud Cost", cost)
-    st.info(note)
+    c1.metric("Storage Footprint", spec.storage)
+    c2.metric("Recommended Compute", spec.cluster)
+    c3.metric("Estimated Batch Time", spec.runtime)
+    c4.metric("Estimated Cloud Cost", spec.cost)
+    st.info(spec.note)
 
 
+# --------------------------------------------------------------------------------------
+# Entry point
+# --------------------------------------------------------------------------------------
 def main() -> None:
     _inject_layout_css()
 
@@ -1441,20 +1579,19 @@ def main() -> None:
     except (RuntimeError, OSError, ValueError) as exc:
         st.error(f"LogiScale could not load its data: {exc}")
         st.stop()
+
     regions = ["ALL", *store.regions]
 
     with st.sidebar:
         st.markdown("### LogiScale Controls")
         sel_region = st.selectbox("Operating Region", regions, format_func=lambda r: "All Regions" if r == "ALL" else r)
-        horizon_map = {"Full Year (365 Days)": 0, "Last 90 Days": 90, "Last 30 Days": 30}
-        sel_horizon_label = st.selectbox("Reporting Window", list(horizon_map.keys()))
-        horizon_days = horizon_map[sel_horizon_label]
+        sel_horizon_label = st.selectbox("Reporting Window", list(HORIZONS.keys()))
+        horizon_days = HORIZONS[sel_horizon_label]
 
         st.divider()
-        export_df = store.bundle.route_kpis if sel_region == "ALL" else store.bundle.route_kpis[store.bundle.route_kpis["region"] == sel_region]
         st.download_button(
             "Download Route Report (CSV)",
-            data=export_df.to_csv(index=False).encode("utf-8"),
+            data=_scope(store.bundle.route_kpis, sel_region).to_csv(index=False).encode("utf-8"),
             file_name=f"logiscale_routes_{sel_region.lower()}.csv",
             mime="text/csv",
             **STRETCH,
@@ -1469,7 +1606,7 @@ def main() -> None:
             f"Coverage: **{len(store.bundle.warehouse_inventory)} Warehouses | {len(store.bundle.route_kpis)} Routes**"
         )
         if st.button("Refresh Data", **STRETCH):
-            st.cache_resource.clear()
+            get_services.clear()
             st.rerun()
 
     region_display = "All Regions" if sel_region == "ALL" else f"{sel_region} Region"
@@ -1479,7 +1616,9 @@ def main() -> None:
             <span class="ls-live-pill"><span class="ls-live-dot"></span>LIVE NETWORK MONITOR</span>
             <h1 class="ls-banner-title">LogiScale Supply Chain Control Tower</h1>
             <div class="ls-banner-sub">
-                Active Scope: <b>{html.escape(region_display)}</b> &middot; Window: <b>{html.escape(sel_horizon_label)}</b>
+                Active Scope: <b>{html.escape(region_display)}</b> &middot;
+                Trend Window: <b>{html.escape(sel_horizon_label)}</b> &middot;
+                KPI cards cover the full reporting period
             </div>
         </div>
         """,
@@ -1487,20 +1626,51 @@ def main() -> None:
     )
 
     snap = store.get_executive_snapshot(region=sel_region)
-    routes = store.bundle.route_kpis if sel_region == "ALL" else store.bundle.route_kpis[store.bundle.route_kpis["region"] == sel_region]
-    wh = store.bundle.warehouse_inventory if sel_region == "ALL" else store.bundle.warehouse_inventory[store.bundle.warehouse_inventory["region"] == sel_region]
-    p99_delay = snap["p99_delay_min"]
-    cost_per_ship = snap["total_detention_usd"] / snap["total_shipments"] if snap["total_shipments"] > 0 else 0.0
+    routes = _scope(store.bundle.route_kpis, sel_region)
+    wh = _scope(store.bundle.warehouse_inventory, sel_region)
+    total_shipments = snap["total_shipments"]
+    cost_per_ship = snap["total_detention_usd"] / total_shipments if total_shipments > 0 else 0.0
     otif_gap = round(snap["otif_pct"] - OTIF_TARGET_PCT, 1)
     min_doc = float(wh["days_of_cover"].min()) if len(wh) else 0.0
+    at_risk = snap["warehouses_at_stockout_risk"]
 
     _render_kpi_grid(
         [
-            ("Shipments Monitored", f"{snap['total_shipments']:,}", f"Across {len(routes)} active routes", ACCENT["sky"], region_display),
-            ("On-Time In-Full", f"{snap['otif_pct']:.2f}%", f"Avg delay: {snap['avg_delay_min']:.1f} min", ACCENT["emerald"] if snap["otif_pct"] >= OTIF_TARGET_PCT else ACCENT["amber"], f"{otif_gap:+.1f}% vs target"),
-            ("Severe Delay (P90)", f"{snap['p90_delay_min']:.1f} min", f"Extreme tail (P99): {p99_delay:.1f} min", ACCENT["amber"], "SLA Tail"),
-            ("Detention Exposure", f"${snap['total_detention_usd'] / 1e6:.2f}M", f"${cost_per_ship:.2f}/shipment | {snap['gps_anomalies']:,} GPS alerts", ACCENT["rose"], "Cost Impact"),
-            ("Stockout Watch", f"{snap['warehouses_at_stockout_risk']} / {snap['warehouses_total']}", f"Lowest inventory cover: {min_doc:.1f} days", ACCENT["rose"] if snap["warehouses_at_stockout_risk"] > 0 else ACCENT["emerald"], "Below Reorder"),
+            KpiCard(
+                "Shipments Monitored",
+                f"{total_shipments:,}",
+                f"Across {len(routes)} active routes",
+                ACCENT["sky"],
+                region_display,
+            ),
+            KpiCard(
+                "On-Time In-Full",
+                f"{snap['otif_pct']:.2f}%",
+                f"Avg delay: {snap['avg_delay_min']:.1f} min",
+                ACCENT["emerald"] if snap["otif_pct"] >= OTIF_TARGET_PCT else ACCENT["amber"],
+                f"{otif_gap:+.1f}% vs target",
+            ),
+            KpiCard(
+                "Severe Delay (P90)",
+                f"{snap['p90_delay_min']:.1f} min",
+                f"Extreme tail (P99): {snap['p99_delay_min']:.1f} min",
+                ACCENT["amber"],
+                "SLA Tail",
+            ),
+            KpiCard(
+                "Detention Exposure",
+                f"${snap['total_detention_usd'] / 1e6:.2f}M",
+                f"${cost_per_ship:.2f}/shipment | {snap['gps_anomalies']:,} GPS alerts",
+                ACCENT["rose"],
+                "Cost Impact",
+            ),
+            KpiCard(
+                "Stockout Watch",
+                f"{at_risk} / {snap['warehouses_total']}",
+                f"Lowest inventory cover: {min_doc:.1f} days",
+                ACCENT["rose"] if at_risk > 0 else ACCENT["emerald"],
+                "Below Reorder",
+            ),
         ]
     )
 
@@ -1513,7 +1683,6 @@ def main() -> None:
             "Data Engine & Scale",
         ]
     )
-
     with tab1:
         render_overview_tab(store, sel_region, horizon_days)
     with tab2:
